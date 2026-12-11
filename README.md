@@ -6,7 +6,7 @@
 [![Platform](https://img.shields.io/badge/platform-Ubuntu%20%7C%20Debian%20%7C%20Windows-blue.svg)]()
 [![Python](https://img.shields.io/badge/python-3.9%2B-informational.svg)](https://www.python.org/)
 
-NoraNAS *(Nova Indra NAS)* is a lightweight, self-hosted file sharing portal and Samba manager. Unlike full-OS NAS systems that require wiping your server, NoraNAS installs directly on top of your existing Ubuntu or Windows system using minimal memory (~50-100 MB RAM).
+NoraNAS is a lightweight, self-hosted file sharing portal and Samba manager. Unlike full-OS NAS systems that require wiping your server, NoraNAS installs directly on top of your existing Ubuntu or Windows system using minimal memory (~50-100 MB RAM).
 
 Manage your files in the browser, share folders over Windows/macOS network drives (SMB), organize teams and permissions, and assign folders across multiple SSDs and HDDs from one clean interface.
 
