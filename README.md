@@ -70,6 +70,19 @@ Then open `http://localhost:5000` in your browser.
 
 ---
 
+## First-Time Setup
+
+Once installed, open `http://<SERVER-IP>:5000` in your browser and follow these 4 quick steps:
+
+1. **Sign In**: Log in with username `admin` and the password you created during installation. *(Default Admin Upload PIN is `1234` and Edit PIN is `5678`, which you can change anytime in **Settings**.)*
+2. **Create Departments & Shared Folders**: Open **User Management** to create departments (e.g. `Finance`, `HRD`, `Personal`) and add shared folders. If your server has a second drive (such as an HDD mounted at `/mnt/hdd`), NoraNAS detects it automatically so you can pick SSD or HDD directly when creating or editing a folder.
+3. **Add Users & Set Access**: Add team or family accounts, assign them to a department, and choose **Read**, **Read + Upload**, or **Full Access** in the **Access Matrix**.
+4. **Enable Network Drives (Optional)**: Open **Samba Share** to sync users and apply your SMB shares so folders can be opened natively from Windows Explorer, macOS Finder, or iPhone Files.
+
+*(Optional)* Open **Settings** anytime to change the wallpaper, set folder storage quotas, enable Telegram 2FA/alerts, or download a 1-click backup.
+
+---
+
 ## What You Can Do
 
 - **Browse & Manage Files Anywhere**: Switch between List and Grid View with fast image thumbnails, right-click context menu, copy/cut/paste across folders (`Ctrl+C/X/V`), drag-and-drop uploads, breadcrumb move, ZIP compress/extract, and a built-in media/text viewer.
