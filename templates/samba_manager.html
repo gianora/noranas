@@ -1,0 +1,838 @@
+{% extends "base_portal.html" %}
+{% block title %}Samba Share Manager - NoraNAS{% endblock %}
+
+{% block header_crumb %}
+<span class="text-slate-600">/</span>
+<span class="text-xs font-semibold text-amber-300">Samba Share</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5 pb-6">
+    <!-- Top Status Bento Strip -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="glass-widget rounded-2xl p-4 flex flex-col justify-between gap-2.5">
+            <div class="flex items-center justify-between text-xs">
+                <span class="font-bold uppercase tracking-wider text-slate-300 text-[11px]"><i class="bi bi-hdd-network text-amber-400 mr-1.5"></i>Samba Service</span>
+                <span id="smbStatusPill" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/10 text-slate-300">Checking</span>
+            </div>
+            <div id="smbVersionText" class="text-xs font-mono text-slate-300 truncate">{{ os_name }} host</div>
+            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
+                <button type="button" onclick="controlSamba('start')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30">Start</button>
+                <button type="button" onclick="controlSamba('reload')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30">Reload</button>
+                <button type="button" onclick="controlSamba('restart')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30">Restart</button>
+                <button type="button" onclick="controlSamba('stop')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30">Stop</button>
+            </div>
+        </div>
+
+        <div class="glass-widget rounded-2xl p-4 flex flex-col justify-between gap-2">
+            <span class="font-bold uppercase tracking-wider text-slate-300 text-[11px]"><i class="bi bi-pc-display text-sky-400 mr-1.5"></i>LAN SMB Address</span>
+            <div id="smbLanAddress" class="text-sm font-bold font-mono text-white truncate">\\...</div>
+            <div class="text-[11px] text-slate-300/80 font-mono truncate">Windows Explorer &amp; macOS Finder</div>
+        </div>
+
+        <div class="glass-widget rounded-2xl p-4 flex flex-col justify-between gap-2">
+            <span class="font-bold uppercase tracking-wider text-slate-300 text-[11px]"><i class="bi bi-person-check-fill text-teal-400 mr-1.5"></i>Samba Accounts</span>
+            <div class="text-xl font-bold font-mono text-white"><span id="smbSyncedUsersCount">0</span> <span class="text-xs font-normal text-slate-400">/ <span id="smbTotalUsersCount">0</span> synced</span></div>
+            <div class="text-[11px] text-slate-300/80">Managed via <span class="font-mono">smbpasswd</span></div>
+        </div>
+
+        <div class="glass-widget rounded-2xl p-4 flex flex-col justify-between gap-2">
+            <span class="font-bold uppercase tracking-wider text-slate-300 text-[11px]"><i class="bi bi-diagram-2-fill text-indigo-400 mr-1.5"></i>Active SMB Clients</span>
+            <div id="smbClientsCount" class="text-xl font-bold font-mono text-white">0</div>
+            <div class="text-[11px] text-slate-300/80">Live sessions via <span class="font-mono">smbstatus</span></div>
+        </div>
+    </div>
+
+    <!-- Setup Notice Banner (shown if Windows host or Samba not installed) -->
+    <div id="smbInstallBanner" class="hidden portal-surface rounded-2xl p-4 border-amber-500/30 bg-amber-950/35 space-y-2">
+        <div class="flex items-start gap-2.5 text-xs text-amber-200">
+            <i class="bi bi-info-circle-fill text-amber-400 text-base shrink-0 mt-0.5"></i>
+            <div class="space-y-1.5">
+                <div id="smbBannerTitle" class="font-bold text-amber-100">Samba Setup Notice</div>
+                <p id="smbBannerText" class="text-amber-200/90 leading-relaxed"></p>
+                <pre id="smbBannerCmd" class="hidden p-2.5 rounded-xl bg-black/50 border border-white/10 text-[11px] font-mono text-emerald-300 overflow-x-auto"></pre>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Management Surface -->
+    <div class="portal-surface rounded-2xl p-4 sm:p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div>
+                <h1 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                    <i class="bi bi-hdd-network-fill text-amber-400"></i>
+                    <span>Samba Share Manager</span>
+                </h1>
+                <p class="text-xs text-slate-400 mt-0.5">Configure SMB shares synced with your Department Access Matrix, validate with <span class="font-mono">testparm</span>, and apply safely to <span class="font-mono">/etc/samba/smb.conf</span>.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="openSmbShareModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors flex items-center gap-1.5">
+                    <i class="bi bi-folder-plus"></i><span>Add Share</span>
+                </button>
+                <button type="button" onclick="validateSmbConfig()" class="px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 transition-colors flex items-center gap-1.5">
+                    <i class="bi bi-check2-circle"></i><span>Validate</span>
+                </button>
+                <button type="button" id="btnApplySamba" onclick="applySmbConfigAction()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1.5">
+                    <i class="bi bi-cloud-check-fill"></i><span>Apply &amp; Reload</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-3">
+            <button type="button" id="smbTabBtn-shares" onclick="switchSmbTab('shares')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-amber-500/20 text-amber-200 border border-amber-500/35">
+                <i class="bi bi-folder-symlink mr-1"></i>SMB Shares (<span id="smbSharesTabCount">0</span>)
+            </button>
+            <button type="button" id="smbTabBtn-users" onclick="switchSmbTab('users')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+                <i class="bi bi-people mr-1"></i>Samba Users
+            </button>
+            <button type="button" id="smbTabBtn-clients" onclick="switchSmbTab('clients')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+                <i class="bi bi-plug mr-1"></i>Active Clients
+            </button>
+            <button type="button" id="smbTabBtn-config" onclick="switchSmbTab('config')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+                <i class="bi bi-file-code mr-1"></i>smb.conf Preview
+            </button>
+        </div>
+
+        <!-- TAB 1: SMB SHARES -->
+        <section id="smbTab-shares" class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                <span>Folder permissions (<span class="font-mono text-slate-200">valid users</span> &amp; <span class="font-mono text-slate-200">write list</span>) are automatically derived from your <a href="{{ url_for('nas_portal.users_page') }}#matrix" class="text-teal-300 underline">Access Matrix</a>.</span>
+                <button type="button" onclick="loadSambaState()" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10"><i class="bi bi-arrow-clockwise mr-1"></i>Refresh</button>
+            </div>
+            <div id="smbSharesList" class="grid grid-cols-1 lg:grid-cols-2 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                <div class="col-span-full space-y-2 p-2" aria-busy="true">
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        <div class="skeleton-bar h-24 w-full"></div>
+                        <div class="skeleton-bar h-24 w-full"></div>
+                        <div class="skeleton-bar h-24 w-full"></div>
+                    </div>
+                    <div class="text-center text-[11px] text-slate-300">Loading Samba shares...</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: SAMBA USERS -->
+        <section id="smbTab-users" class="hidden space-y-3">
+            <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-white/[0.03] border border-white/10">
+                <div class="relative flex-1 min-w-[180px]">
+                    <i class="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" id="smbUserSearch" oninput="resetSmbUserPageAndRender()" placeholder="Search Samba user..." class="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs input-dark">
+                </div>
+                <select id="smbUserSyncFilter" onchange="resetSmbUserPageAndRender()" class="px-2.5 py-1.5 rounded-lg text-xs input-dark">
+                    <option value="all" class="bg-slate-900">All Accounts</option>
+                    <option value="synced" class="bg-slate-900">Synced in Samba</option>
+                    <option value="unsynced" class="bg-slate-900">Not Synced</option>
+                </select>
+                <span id="smbUsersPageSummary" class="text-[11px] font-mono text-slate-400 px-1.5"></span>
+            </div>
+            <div id="smbUsersList" class="space-y-2 max-h-[52vh] overflow-y-auto pr-1"></div>
+            <div id="smbUsersPager" class="hidden flex items-center justify-between pt-2 border-t border-white/10 text-xs text-slate-300">
+                <span id="smbUsersPageInfo" class="font-mono text-[11px] text-slate-400"></span>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="smbUsersPrevBtn" onclick="changeSmbUsersPage(-1)" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40"><i class="bi bi-chevron-left"></i> Prev</button>
+                    <button type="button" id="smbUsersNextBtn" onclick="changeSmbUsersPage(1)" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40">Next <i class="bi bi-chevron-right"></i></button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 3: ACTIVE CLIENTS -->
+        <section id="smbTab-clients" class="hidden space-y-3">
+            <div class="flex items-center justify-between">
+                <span class="text-xs text-slate-400">Live connections reported by <span class="font-mono">smbstatus -b</span>.</span>
+                <button type="button" onclick="loadSambaState()" class="px-2.5 py-1 rounded-lg text-xs bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10"><i class="bi bi-arrow-clockwise mr-1"></i>Refresh</button>
+            </div>
+            <div id="smbClientsTable" class="overflow-x-auto rounded-xl border border-white/10"></div>
+        </section>
+
+        <!-- TAB 4: CONFIG PREVIEW -->
+        <section id="smbTab-config" class="hidden space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="cfgModeManaged" onclick="setCfgViewMode('managed')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/35">Managed Block</button>
+                    <button type="button" id="cfgModeLive" onclick="setCfgViewMode('live')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">Live /etc/samba/smb.conf</button>
+                </div>
+                <button type="button" onclick="copySmbPreview()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10"><i class="bi bi-clipboard mr-1"></i>Copy Config</button>
+            </div>
+            <pre id="smbConfigPreview" class="p-4 rounded-xl bg-black/50 border border-white/10 text-xs font-mono text-emerald-300 overflow-x-auto max-h-[420px] leading-relaxed"></pre>
+        </section>
+    </div>
+</div>
+
+<!-- Add / Edit SMB Share Modal -->
+<div id="smbShareModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-lg flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 id="smbShareModalTitle" class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-folder-fill text-amber-400"></i><span>Add Samba Share</span></h3>
+            <button type="button" onclick="closeSmbShareModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="smbShareForm" class="p-5 space-y-4">
+            <input type="hidden" id="smbShId">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Share Name</label>
+                    <input type="text" id="smbShName" oninput="syncSmbSharePathWithDisk()" required maxlength="48" placeholder="e.g. Finance" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Folder Path</label>
+                    <div class="flex gap-1.5">
+                        <input type="text" id="smbShPath" placeholder="e.g. Finance" class="flex-1 min-w-0 px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                        <select id="smbShExistingSel" onchange="if(this.value){document.getElementById('smbShPath').value=this.value; if(!document.getElementById('smbShName').value) document.getElementById('smbShName').value=this.value;}" class="px-2 py-2 rounded-xl text-xs input-dark max-w-[110px]">
+                            <option value="">Existing...</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div id="smbTargetDiskWrap">
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="smbTargetDiskSelect">Target Storage Disk (SSD / HDD)</label>
+                <select id="smbTargetDiskSelect" onchange="syncSmbSharePathWithDisk()" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    <option value="root" class="bg-slate-900">NAS Root (Default)</option>
+                </select>
+                <div id="smbDiskHint" class="hidden mt-2 text-[11px] px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-400/25 text-sky-200"></div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Description</label>
+                <input type="text" id="smbShDesc" maxlength="160" placeholder="Optional comment in smb.conf" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 grid grid-cols-2 gap-2.5 text-xs text-slate-200">
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="smbShSamba" checked class="accent-amber-500"><span>Enable Samba SMB</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="smbShWeb" checked class="accent-indigo-500"><span>Show in File Station</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="smbShBrowse" checked class="accent-sky-500"><span>Browseable on Network</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="smbShRecycle" checked class="accent-teal-500"><span>Samba Recycle Bin</span></label>
+                <label class="flex items-center gap-2 cursor-pointer col-span-2"><input type="checkbox" id="smbShRo" class="accent-rose-500"><span>Force Read-Only (Overrides write list)</span></label>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeSmbShareModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white">Save Share</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Sync Samba User Password Modal -->
+<div id="smbSyncModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-md flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-key-fill text-teal-400"></i><span>Sync Samba Account</span></h3>
+            <button type="button" onclick="closeSmbSyncModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="smbSyncForm" class="p-5 space-y-4">
+            <input type="hidden" id="smbSyncUsername">
+            <div class="p-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-300">
+                Synchronizing Linux &amp; Samba password for <strong id="smbSyncUserDisplay" class="font-mono text-white"></strong>.
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Samba Password</label>
+                <input type="password" id="smbSyncPassword" minlength="4" placeholder="Enter SMB password (min. 4 chars)" required autocomplete="new-password" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                <input type="checkbox" id="smbSyncEnabled" checked class="accent-emerald-500">
+                <span>Enable SMB login immediately</span>
+            </label>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeSmbSyncModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white">Sync to smbpasswd</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let _smbState = { env: {}, shares: [], users: [], managed_preview: '', live_smb_conf: '', root_folders: [] };
+let _cfgViewMode = 'managed';
+const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+window.setCfgViewMode = function(mode) {
+    _cfgViewMode = mode;
+    const bM = document.getElementById('cfgModeManaged');
+    const bL = document.getElementById('cfgModeLive');
+    if (bM && bL) {
+        if (mode === 'live') {
+            bL.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/35';
+            bM.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10';
+        } else {
+            bM.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/35';
+            bL.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10';
+        }
+    }
+    const prev = document.getElementById('smbConfigPreview');
+    if (prev) {
+        prev.textContent = mode === 'live'
+            ? (_smbState.live_smb_conf || '# /etc/samba/smb.conf not found on this host.')
+            : (_smbState.managed_preview || '');
+    }
+};
+
+window.switchSmbTab = function(tab) {
+    ['shares', 'users', 'clients', 'config'].forEach(t => {
+        const sec = document.getElementById('smbTab-' + t);
+        const btn = document.getElementById('smbTabBtn-' + t);
+        if (!sec || !btn) return;
+        if (t === tab) {
+            sec.classList.remove('hidden');
+            btn.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-amber-500/20 text-amber-200 border border-amber-500/35';
+        } else {
+            sec.classList.add('hidden');
+            btn.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10';
+        }
+    });
+};
+
+async function loadSambaState() {
+    try {
+        const r = await fetch('/api/samba/state?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success) {
+            portalPopup('Failed to Load Samba State', d.message || 'Could not inspect Samba environment.', true);
+            return;
+        }
+        _smbState = d;
+        renderSambaHeader();
+        renderSambaShares();
+        renderSambaUsers();
+        renderSambaClients();
+        setCfgViewMode(_cfgViewMode);
+        const sel = document.getElementById('smbShExistingSel');
+        if (sel) {
+            sel.innerHTML = '<option value="">Existing...</option>' + (d.root_folders || []).map(f => `<option value="${esc(f)}" class="bg-slate-900">${esc(f)}</option>`).join('');
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Could not reach server.', true);
+    }
+}
+
+function renderSambaHeader() {
+    const env = _smbState.env || {};
+    const pill = document.getElementById('smbStatusPill');
+    const ver = document.getElementById('smbVersionText');
+    const lan = document.getElementById('smbLanAddress');
+    const banner = document.getElementById('smbInstallBanner');
+    const bTitle = document.getElementById('smbBannerTitle');
+    const bText = document.getElementById('smbBannerText');
+    const bCmd = document.getElementById('smbBannerCmd');
+
+    const st = env.smbd_status || 'unknown';
+    if (pill) {
+        if (st === 'active') {
+            pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35';
+            pill.textContent = 'Active';
+        } else if (st === 'inactive' || st === 'failed') {
+            pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35';
+            pill.textContent = st === 'failed' ? 'Failed' : 'Stopped';
+        } else if (st === 'windows') {
+            pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/35';
+            pill.textContent = 'Windows';
+        } else {
+            pill.className = 'text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/35';
+            pill.textContent = 'Not Installed';
+        }
+    }
+    if (ver) ver.textContent = env.samba_version || `${env.os || 'Host'} (${st})`;
+    const primaryIp = (env.lan_ips && env.lan_ips[0]) ? env.lan_ips[0] : 'SERVER-IP';
+    if (lan) lan.textContent = `\\\\${primaryIp}\\`;
+
+    const users = _smbState.users || [];
+    const syncedCnt = users.filter(u => u.in_samba).length;
+    document.getElementById('smbSyncedUsersCount').textContent = syncedCnt;
+    document.getElementById('smbTotalUsersCount').textContent = users.length;
+    document.getElementById('smbClientsCount').textContent = (env.connections || []).length;
+    document.getElementById('smbSharesTabCount').textContent = (_smbState.shares || []).length;
+
+    if (banner) {
+        if (!env.is_linux) {
+            banner.classList.remove('hidden');
+            bTitle.textContent = 'Preview Mode on Windows';
+            bText.textContent = 'Live smb.conf apply, testparm validation, and smbpasswd sync run automatically when deployed on Ubuntu/Linux Server. You can still configure shares and preview the generated smb.conf below.';
+            bCmd.classList.add('hidden');
+        } else if (!(env.binaries && env.binaries.smbd)) {
+            banner.classList.remove('hidden');
+            bTitle.textContent = 'Samba is Not Installed Yet on This Linux Server';
+            bText.textContent = 'Install Samba on Ubuntu Server with the command below, then click Refresh:';
+            bCmd.textContent = 'sudo apt update && sudo apt install -y samba && sudo ufw allow samba';
+            bCmd.classList.remove('hidden');
+        } else if (!env.is_root && !env.has_sudo) {
+            banner.classList.remove('hidden');
+            bTitle.textContent = 'Service Privilege Required';
+            bText.textContent = 'Samba is installed, but the noranas service needs root (or passwordless sudo) to edit /etc/samba/smb.conf and run smbpasswd.';
+            bCmd.classList.add('hidden');
+        } else {
+            banner.classList.add('hidden');
+        }
+    }
+}
+
+function renderSambaShares() {
+    const el = document.getElementById('smbSharesList');
+    if (!el) return;
+    const shares = _smbState.shares || [];
+    if (shares.length === 0) {
+        el.innerHTML = '<div class="col-span-full text-center py-10 text-xs text-slate-400">No shared folders yet. Click <strong>Add Share</strong> above to create one.</div>';
+        return;
+    }
+    el.innerHTML = shares.map(s => {
+        const smbBadge = s.enable_samba
+            ? '<span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">SMB Active</span>'
+            : '<span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-white/10 text-slate-400 border border-white/10">Web Only</span>';
+        const dKind = s.disk_kind || 'Disk';
+        const dMount = s.disk_mount || '/';
+        const diskCls = dKind.includes('SSD')
+            ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+            : (dKind === 'HDD' ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30' : 'bg-white/10 text-slate-300 border border-white/15');
+        const diskBadge = `<span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded ${diskCls}" title="${esc(s.disk_device || '')}"><i class="bi bi-hdd-fill mr-1"></i>${esc(dKind)} &middot; ${esc(dMount)}</span>`;
+        const validPills = (s.valid_users || []).map(u => {
+            const isWr = (s.write_users || []).includes(u);
+            const cls = isWr ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+            return `<span class="text-[10px] font-mono px-1.5 py-0.5 rounded border ${cls}">@${esc(u)} ${isWr ? '(RW)' : '(RO)'}</span>`;
+        }).join('') || '<span class="text-[11px] text-slate-500">Admin only</span>';
+        return `
+        <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <i class="bi bi-folder-fill text-amber-400"></i>
+                        <span class="font-bold text-sm text-white truncate">${esc(s.name)}</span>
+                        ${diskBadge}
+                        ${smbBadge}
+                        ${s.read_only ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">RO</span>' : ''}
+                        ${s.recycle_bin ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300">Recycle</span>' : ''}
+                    </div>
+                    <div class="font-mono text-[11px] text-slate-400 mt-1">Path: /${esc(s.path)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" onclick="openSmbShareModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10"><i class="bi bi-pencil mr-1"></i>Edit</button>
+                    <button type="button" onclick="removeSmbShare(${s.id}, '${esc(s.name)}')" class="px-2 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share"><i class="bi bi-trash"></i></button>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
+                <span class="text-[10px] uppercase font-bold text-slate-500 mr-1">ACL:</span>
+                ${validPills}
+            </div>
+            ${s.enable_samba ? `
+            <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5 text-[11px]">
+                <button type="button" onclick="copyText('${esc(s.unc_windows).replace(/\\/g, '\\\\')}', 'Windows UNC path copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy Windows Explorer path">
+                    <i class="bi bi-windows text-sky-400 mr-1"></i>${esc(s.unc_windows)}
+                </button>
+                <button type="button" onclick="copyText('${esc(s.unc_macos)}', 'macOS SMB URL copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy macOS Finder URL">
+                    <i class="bi bi-apple text-slate-300 mr-1"></i>${esc(s.unc_macos)}
+                </button>
+            </div>` : ''}
+        </div>`;
+    }).join('');
+}
+
+let _smbUsersPage = 1;
+const SMB_USERS_PER_PAGE = 10;
+
+window.resetSmbUserPageAndRender = function() {
+    _smbUsersPage = 1;
+    renderSambaUsers();
+};
+
+window.changeSmbUsersPage = function(delta) {
+    _smbUsersPage = Math.max(1, _smbUsersPage + delta);
+    renderSambaUsers();
+};
+
+function renderSambaUsers() {
+    const el = document.getElementById('smbUsersList');
+    const summaryEl = document.getElementById('smbUsersPageSummary');
+    const pager = document.getElementById('smbUsersPager');
+    const pageInfo = document.getElementById('smbUsersPageInfo');
+    const prevBtn = document.getElementById('smbUsersPrevBtn');
+    const nextBtn = document.getElementById('smbUsersNextBtn');
+    if (!el) return;
+
+    const q = (document.getElementById('smbUserSearch')?.value || '').trim().toLowerCase();
+    const syncF = document.getElementById('smbUserSyncFilter')?.value || 'all';
+    const filtered = (_smbState.users || []).filter(u => {
+        if (q && !`${u.username || ''} ${u.display_name || ''}`.toLowerCase().includes(q)) return false;
+        if (syncF === 'synced' && !u.in_samba) return false;
+        if (syncF === 'unsynced' && u.in_samba) return false;
+        return true;
+    });
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / SMB_USERS_PER_PAGE));
+    if (_smbUsersPage > totalPages) _smbUsersPage = totalPages;
+    const startIdx = (_smbUsersPage - 1) * SMB_USERS_PER_PAGE;
+    const pageItems = filtered.slice(startIdx, startIdx + SMB_USERS_PER_PAGE);
+
+    if (summaryEl) summaryEl.textContent = total === 0 ? '0 users' : `${startIdx + 1}-${Math.min(total, startIdx + SMB_USERS_PER_PAGE)} / ${total}`;
+    if (pager) {
+        if (totalPages > 1) {
+            pager.classList.remove('hidden');
+            if (pageInfo) pageInfo.textContent = `Page ${_smbUsersPage} of ${totalPages} (${total} accounts)`;
+            if (prevBtn) prevBtn.disabled = (_smbUsersPage <= 1);
+            if (nextBtn) nextBtn.disabled = (_smbUsersPage >= totalPages);
+        } else {
+            pager.classList.add('hidden');
+        }
+    }
+
+    if (pageItems.length === 0) {
+        el.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">No matching Samba accounts.</div>';
+        return;
+    }
+
+    el.innerHTML = pageItems.map(u => {
+        const syncedPill = u.in_samba
+            ? '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Synced in Samba</span>'
+            : '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-slate-400 border border-white/10">Not Synced</span>';
+        const activePill = u.is_active
+            ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300">Active</span>'
+            : '<span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300">Inactive</span>';
+        const rmBtn = u.in_samba
+            ? `<button type="button" onclick="removeSambaAccount('${esc(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove from smbpasswd"><i class="bi bi-person-x"></i></button>`
+            : '';
+        return `
+        <div class="px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="font-bold text-xs sm:text-sm text-white">${esc(u.display_name || u.username)}</span>
+                <span class="font-mono text-[11px] text-slate-400">@${esc(u.username)}</span>
+                ${syncedPill}
+                ${activePill}
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="openSmbSyncModal('${esc(u.username)}', ${u.is_active ? 'true' : 'false'})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600/80 hover:bg-teal-500 text-white transition-colors">
+                    <i class="bi bi-key mr-1"></i>${u.in_samba ? 'Update Password' : 'Sync to Samba'}
+                </button>
+                ${rmBtn}
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function renderSambaClients() {
+    const el = document.getElementById('smbClientsTable');
+    if (!el) return;
+    const conns = (_smbState.env && _smbState.env.connections) || [];
+    if (conns.length === 0) {
+        el.innerHTML = '<div class="p-8 text-center text-xs text-slate-400">No active SMB client connections right now.</div>';
+        return;
+    }
+    el.innerHTML = `
+    <table class="w-full text-left text-xs">
+        <thead class="bg-black/30 text-[11px] uppercase text-slate-400">
+            <tr><th class="px-3 py-2.5">User</th><th class="px-3 py-2.5">Client IP / Host</th><th class="px-3 py-2.5">Protocol</th><th class="px-3 py-2.5">PID</th></tr>
+        </thead>
+        <tbody>
+            ${conns.map(c => `
+                <tr class="border-t border-white/5 hover:bg-white/[0.02]">
+                    <td class="px-3 py-2.5 font-mono text-emerald-300">@${esc(c.username)}</td>
+                    <td class="px-3 py-2.5 font-mono text-slate-200">${esc(c.ip)}</td>
+                    <td class="px-3 py-2.5 font-mono text-sky-300">${esc(c.protocol)}</td>
+                    <td class="px-3 py-2.5 font-mono text-slate-400">${esc(c.pid)}</td>
+                </tr>`).join('')}
+        </tbody>
+    </table>`;
+}
+
+window.copyText = function(txt, msg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showPortalToast(msg || 'Copied!'));
+    }
+};
+
+window.copySmbPreview = function() {
+    const txt = _cfgViewMode === 'live' ? (_smbState.live_smb_conf || '') : (_smbState.managed_preview || '');
+    copyText(txt, _cfgViewMode === 'live' ? 'Live smb.conf copied!' : 'Managed smb.conf block copied!');
+};
+
+window.validateSmbConfig = async function() {
+    try {
+        const r = await fetch('/api/samba/validate', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json();
+        const summaryMsg = d.success
+            ? 'smb.conf syntax is valid (testparm -s passed without errors).'
+            : (d.output || 'Invalid Samba configuration.');
+        portalPopup(d.success ? 'Validation Passed!' : 'Validation Failed', summaryMsg, !d.success);
+    } catch (err) {
+        portalPopup('Network Error', 'Could not reach server.', true);
+    }
+};
+
+window.applySmbConfigAction = async function() {
+    const ok = await portalConfirm(
+        'Apply Samba Configuration?',
+        'Validate the managed shares block with testparm, safely update /etc/samba/smb.conf (with automatic .bak backup), and reload smbd?',
+        'Yes, Apply & Reload',
+        'emerald'
+    );
+    if (!ok) return;
+    try {
+        const r = await fetch('/api/samba/apply', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const d = await r.json();
+        if (d.success) {
+            await loadSambaState();
+            portalPopup('Samba Applied!', d.message || 'smb.conf updated and smbd reloaded.');
+        } else {
+            portalPopup('Apply Failed', d.message || 'Could not apply Samba configuration.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Could not reach server.', true);
+    }
+};
+
+window.controlSamba = async function(action) {
+    if (action === 'stop' || action === 'restart') {
+        const ok = await portalConfirm(
+            action === 'stop' ? 'Stop Samba Service?' : 'Restart Samba Service?',
+            action === 'stop' ? 'Active SMB clients will be disconnected until Samba is started again.' : 'Restart smbd service now?',
+            action === 'stop' ? 'Yes, Stop' : 'Yes, Restart',
+            action === 'stop' ? 'danger' : 'amber'
+        );
+        if (!ok) return;
+    }
+    try {
+        const r = await fetch('/api/samba/service', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action })
+        });
+        const d = await r.json();
+        await loadSambaState();
+        portalPopup(d.success ? 'Service Updated!' : 'Service Action Failed', d.message || 'Done.', !d.success);
+    } catch (err) {
+        portalPopup('Network Error', 'Could not reach server.', true);
+    }
+};
+
+let _smbDiskTargets = [];
+let _smbHostDisks = [];
+
+async function loadSmbDiskTargets() {
+    const sel = document.getElementById('smbTargetDiskSelect');
+    if (!sel) return;
+    try {
+        const r = await fetch('/api/nas/disks?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success || !Array.isArray(d.targets)) return;
+        _smbDiskTargets = d.targets;
+        _smbHostDisks = d.disks || [];
+        sel.innerHTML = d.targets.map(t => `<option value="${esc(t.id)}" class="bg-slate-900">${esc(t.label)}</option>`).join('');
+        syncSmbSharePathWithDisk();
+    } catch (e) {}
+}
+
+function _detectSmbDiskTargetId(relPath) {
+    const topFolder = String(relPath || '').replace(/^\/+|\/+$/g, '').split('/')[0];
+    if (topFolder) {
+        for (const dk of _smbHostDisks) {
+            if (!dk.is_nas_root && Array.isArray(dk.nas_subfolders) && dk.nas_subfolders.includes(topFolder)) {
+                const match = _smbDiskTargets.find(t => t.disk_mount === dk.mountpoint);
+                if (match) return match.id;
+            }
+        }
+    }
+    return 'root';
+}
+
+window.syncSmbSharePathWithDisk = function() {
+    const isEdit = !!document.getElementById('smbShId')?.value;
+    const sel = document.getElementById('smbTargetDiskSelect');
+    const nameEl = document.getElementById('smbShName');
+    const pathEl = document.getElementById('smbShPath');
+    const hintEl = document.getElementById('smbDiskHint');
+    if (!sel || !pathEl) return;
+    const target = _smbDiskTargets.find(t => t.id === sel.value);
+    const cleanLeaf = (isEdit ? (pathEl.value || nameEl?.value || '') : (nameEl ? nameEl.value.trim() : '')).replace(/^\/+|\/+$/g, '').split('/')[0];
+    const curId = sel.dataset.currentDiskId || 'root';
+    if (!target) {
+        if (hintEl) hintEl.classList.add('hidden');
+        return;
+    }
+    if (target.mode === 'bind' && (!isEdit || sel.value !== curId)) {
+        if (!isEdit && cleanLeaf) pathEl.value = cleanLeaf;
+        if (hintEl) {
+            hintEl.classList.remove('hidden');
+            hintEl.innerHTML = `<i class="bi bi-terminal mr-1 text-sky-300"></i>Will ${isEdit ? 'save and' : 'create share at'} <span class="font-mono">/${esc(cleanLeaf || 'FolderName')}</span> and provide/apply the bind mount to <strong>${esc(target.disk_mount)}</strong> (${esc(target.kind)}).`;
+        }
+    } else {
+        if (!isEdit && cleanLeaf && (!pathEl.value || pathEl.value.includes('/'))) {
+            pathEl.value = cleanLeaf;
+        }
+        if (hintEl) hintEl.classList.add('hidden');
+    }
+};
+
+window.openSmbShareModal = async function(shareId = null) {
+    const sh = shareId ? (_smbState.shares || []).find(s => s.id === shareId) : null;
+    if (_smbDiskTargets.length === 0) await loadSmbDiskTargets();
+    document.getElementById('smbShareForm').reset();
+    document.getElementById('smbShId').value = sh ? sh.id : '';
+    document.getElementById('smbShareModalTitle').innerHTML = sh
+        ? '<i class="bi bi-folder-fill text-amber-400"></i><span>Edit Samba Share</span>'
+        : '<i class="bi bi-folder-plus text-amber-400"></i><span>Add Samba Share</span>';
+    const selDisk = document.getElementById('smbTargetDiskSelect');
+    if (selDisk && _smbDiskTargets.length > 0) {
+        selDisk.innerHTML = _smbDiskTargets.map(t => `<option value="${esc(t.id)}" class="bg-slate-900">${esc(t.label)}</option>`).join('');
+    }
+    if (sh) {
+        document.getElementById('smbShName').value = sh.name || '';
+        document.getElementById('smbShPath').value = sh.path || '';
+        document.getElementById('smbShDesc').value = sh.description || '';
+        document.getElementById('smbShSamba').checked = !!sh.enable_samba;
+        document.getElementById('smbShWeb').checked = !!sh.enable_web;
+        document.getElementById('smbShBrowse').checked = !!sh.browseable;
+        document.getElementById('smbShRecycle').checked = !!sh.recycle_bin;
+        document.getElementById('smbShRo').checked = !!sh.read_only;
+        if (selDisk) {
+            const det = _detectSmbDiskTargetId(sh.path || '');
+            selDisk.dataset.currentDiskId = det;
+            if (Array.from(selDisk.options).some(o => o.value === det)) selDisk.value = det;
+        }
+    } else {
+        document.getElementById('smbShSamba').checked = true;
+        document.getElementById('smbShWeb').checked = true;
+        document.getElementById('smbShBrowse').checked = true;
+        document.getElementById('smbShRecycle').checked = true;
+        document.getElementById('smbShRo').checked = false;
+        if (selDisk) selDisk.dataset.currentDiskId = 'root';
+    }
+    syncSmbSharePathWithDisk();
+    const m = document.getElementById('smbShareModal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+};
+
+window.closeSmbShareModal = function() {
+    const m = document.getElementById('smbShareModal');
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+};
+
+document.getElementById('smbShareForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('smbShId').value;
+    const name = document.getElementById('smbShName').value.trim();
+    const sharePath = document.getElementById('smbShPath').value.trim();
+    const selDisk = document.getElementById('smbTargetDiskSelect');
+    const prevDiskId = selDisk ? (selDisk.dataset.currentDiskId || 'root') : 'root';
+    const chosenTarget = (selDisk && (!id || selDisk.value !== prevDiskId))
+        ? _smbDiskTargets.find(t => t.id === selDisk.value)
+        : null;
+    const payload = {
+        name,
+        path: sharePath,
+        description: document.getElementById('smbShDesc').value.trim(),
+        enable_samba: document.getElementById('smbShSamba').checked,
+        enable_web: document.getElementById('smbShWeb').checked,
+        browseable: document.getElementById('smbShBrowse').checked,
+        recycle_bin: document.getElementById('smbShRecycle').checked,
+        read_only: document.getElementById('smbShRo').checked
+    };
+    const r = await fetch(id ? `/api/shares/${id}` : '/api/shares', {
+        method: id ? 'PUT' : 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const d = await r.json();
+    if (d.success) {
+        closeSmbShareModal();
+        await loadSambaState();
+        const extra = d.samba_applied ? ' Automatically written to /etc/samba/smb.conf and smbd reloaded!' : ' Click "Apply & Reload" if needed to publish to Samba.';
+        if (chosenTarget && (chosenTarget.mode === 'bind' || (id && chosenTarget.mode === 'direct'))) {
+            const folderLeaf = (sharePath || name).replace(/^\/+|\/+$/g, '').split('/')[0];
+            runSafeDiskMigration(chosenTarget.disk_mount, folderLeaf, async () => {
+                await loadSmbDiskTargets();
+                await loadSambaState();
+            }, { isNew: !id, direction: chosenTarget.mode === 'direct' ? 'to_root' : 'to_disk' });
+        } else {
+            portalPopup(
+                id ? 'Share Updated!' : 'Share Created!',
+                `Share "${name}" saved.${extra}`
+            );
+        }
+    } else {
+        portalPopup('Failed to Save Share', d.message || 'Error saving share.', true);
+    }
+});
+
+loadSmbDiskTargets();
+
+window.removeSmbShare = async function(id, name) {
+    const ok = await portalConfirm(
+        'Remove Share?',
+        `Remove "${name}" from NAS shares? Physical files on disk will NOT be deleted.`,
+        'Yes, Remove',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch(`/api/shares/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.success) {
+        await loadSambaState();
+        const extra = d.samba_applied ? ' /etc/samba/smb.conf updated and smbd reloaded.' : ' Click "Apply & Reload" to update smb.conf.';
+        portalPopup('Share Removed', `Share "${name}" removed.${extra}`);
+    } else {
+        portalPopup('Remove Failed', d.message || 'Could not remove share.', true);
+    }
+};
+
+window.openSmbSyncModal = function(username, isActive) {
+    document.getElementById('smbSyncForm').reset();
+    document.getElementById('smbSyncUsername').value = username;
+    document.getElementById('smbSyncUserDisplay').textContent = '@' + username;
+    document.getElementById('smbSyncEnabled').checked = !!isActive;
+    const m = document.getElementById('smbSyncModal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+    setTimeout(() => document.getElementById('smbSyncPassword').focus(), 40);
+};
+
+window.closeSmbSyncModal = function() {
+    const m = document.getElementById('smbSyncModal');
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+};
+
+document.getElementById('smbSyncForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = document.getElementById('smbSyncUsername').value;
+    const password = document.getElementById('smbSyncPassword').value;
+    const enabled = document.getElementById('smbSyncEnabled').checked;
+    const r = await fetch('/api/samba/sync_user', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, enabled })
+    });
+    const d = await r.json();
+    if (d.success) {
+        closeSmbSyncModal();
+        await loadSambaState();
+        portalPopup('Samba Account Synced!', d.message || `@${username} is ready for SMB login.`);
+    } else {
+        portalPopup('Sync Failed', d.message || 'Could not sync Samba password.', true);
+    }
+});
+
+window.removeSambaAccount = async function(username) {
+    const ok = await portalConfirm(
+        'Remove Samba Login?',
+        `Remove "@${username}" from Linux smbpasswd? Their Web Portal account and files will remain intact.`,
+        'Yes, Remove SMB',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch('/api/samba/remove_user', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+    });
+    const d = await r.json();
+    if (d.success) {
+        await loadSambaState();
+        portalPopup('Samba Login Removed', d.message || `@${username} removed from Samba.`);
+    } else {
+        portalPopup('Remove Failed', d.message || 'Could not remove Samba account.', true);
+    }
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadSambaState();
+});
+</script>
+{% endblock %}

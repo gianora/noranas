@@ -1,0 +1,583 @@
+{% extends "base_portal.html" %}
+{% block title %}Home Portal - NoraNAS{% endblock %}
+{% block body_class %}lg:h-screen lg:overflow-hidden{% endblock %}
+{% block shell_class %}lg:h-screen lg:min-h-0 py-3 sm:py-3.5{% endblock %}
+{% block header_class %}py-2 mb-3{% endblock %}
+{% block main_class %}lg:min-h-0 flex flex-col{% endblock %}
+
+{% block extra_head %}
+<style>
+    .section-eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: rgba(226, 232, 240, 0.78);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+    }
+    .widget-icon-box {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        color: #f1f5f9;
+        flex-shrink: 0;
+    }
+    .gauge-ring-bg {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.11);
+        stroke-width: 6;
+    }
+    .gauge-ring-fg {
+        fill: none;
+        stroke-width: 6;
+        stroke-linecap: round;
+        transition: stroke-dashoffset 0.55s ease, stroke 0.35s ease;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="flex flex-col gap-3.5 lg:h-full lg:justify-between pb-3 lg:pb-0">
+    {% if is_admin %}
+    <!-- SECTION 1: 4-GRID NAS MODULES LAUNCHER -->
+    <section class="flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between px-1">
+            <h2 class="section-eyebrow">NAS Modules</h2>
+            <span class="text-[11px] font-mono text-slate-300/80" style="text-shadow:0 1px 4px rgba(0,0,0,0.5);">
+                {{ current_user.display_name or current_user.username }} &middot; {{ stats.os_name }}
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <!-- 1. File Station -->
+            <a href="{{ url_for('list_files', req_path='') }}" class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[118px] no-underline group">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="widget-icon-box text-indigo-300"><i class="bi bi-folder2-open"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">File Station</span>
+                    </div>
+                    <i class="bi bi-box-arrow-up-right text-xs text-slate-400 group-hover:text-white transition-colors"></i>
+                </div>
+                <div class="py-1.5 text-center">
+                    <div class="text-xl font-bold font-mono text-white tracking-tight leading-tight">{{ stats.shares_total }}</div>
+                    <div class="text-[10px] text-slate-300/85">Shared Folder(s)</div>
+                </div>
+                <div class="text-center text-[10px] font-mono text-slate-300/80 truncate pt-1 border-t border-white/10">
+                    <span id="cardActiveLinksCount">{{ stats.active_links }}</span> Links &middot; <span id="cardTrashCount">{{ stats.trash_count }}</span> Trash
+                </div>
+            </a>
+
+            <!-- 2. Samba Share -->
+            <a href="{{ url_for('nas_portal.samba_page') }}" class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[118px] no-underline group">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="widget-icon-box text-amber-300"><i class="bi bi-hdd-network"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">Samba Share</span>
+                    </div>
+                    <i class="bi bi-box-arrow-up-right text-xs text-slate-400 group-hover:text-white transition-colors"></i>
+                </div>
+                <div class="py-1.5 text-center">
+                    <div id="cardSambaStatus" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                        <span>Checking...</span>
+                    </div>
+                    <div class="text-[10px] text-slate-300/85 mt-1">{{ stats.samba_shares }} SMB Share(s)</div>
+                </div>
+                <div id="cardSambaDetail" class="text-center text-[10px] font-mono text-slate-300/80 truncate pt-1 border-t border-white/10">
+                    SMB Network &middot; {{ stats.os_name }}
+                </div>
+            </a>
+
+            <!-- 3. User Management -->
+            <a href="{{ url_for('nas_portal.users_page') }}" class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[118px] no-underline group">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="widget-icon-box text-teal-300"><i class="bi bi-people-fill"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">User Management</span>
+                    </div>
+                    <i class="bi bi-box-arrow-up-right text-xs text-slate-400 group-hover:text-white transition-colors"></i>
+                </div>
+                <div class="py-1.5 text-center">
+                    <div class="text-xl font-bold font-mono text-white tracking-tight leading-tight">{{ stats.users_active }}<span class="text-xs text-slate-400 font-normal">/{{ stats.users_total }}</span></div>
+                    <div class="text-[10px] text-slate-300/85">Active Accounts</div>
+                </div>
+                <div class="text-center text-[10px] font-mono text-slate-300/80 truncate pt-1 border-t border-white/10">
+                    {{ stats.depts_total }} Dept(s) &middot; Folder ACL
+                </div>
+            </a>
+
+            <!-- 4. Settings -->
+            <a href="{{ url_for('settings_dashboard') }}" class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[118px] no-underline group">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="widget-icon-box text-sky-300"><i class="bi bi-sliders"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200 truncate">Settings</span>
+                    </div>
+                    <i class="bi bi-box-arrow-up-right text-xs text-slate-400 group-hover:text-white transition-colors"></i>
+                </div>
+                <div class="py-1.5 text-center">
+                    <div class="text-xl font-bold font-mono text-white tracking-tight leading-tight">:{{ stats.server_port }}</div>
+                    <div class="text-[10px] text-slate-300/85">Server Port</div>
+                </div>
+                <div class="text-center text-[10px] font-mono text-slate-300/80 truncate pt-1 border-t border-white/10">
+                    Telegram {{ 'Connected' if stats.tg_enabled else 'Off' }} &middot; PINs
+                </div>
+            </a>
+        </div>
+    </section>
+
+    <!-- SECTION 2: LIVE SYSTEM METRICS BENTO GRID (Fits cleanly in 1 desktop viewport) -->
+    <section class="flex flex-col gap-2 lg:flex-1 lg:min-h-0">
+        <div class="flex items-center justify-between px-1 shrink-0">
+            <h2 class="section-eyebrow">System Metrics</h2>
+            <span id="telemetryUpdatedAt" class="text-[11px] font-mono text-slate-300/75" style="text-shadow:0 1px 4px rgba(0,0,0,0.5);">
+                Live &middot; Syncing...
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 gap-3 lg:flex-1 lg:min-h-0">
+            <!-- Metric 1: CPU -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-cpu-fill"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">CPU</span>
+                    </div>
+                    <a href="{{ url_for('list_files', req_path='') }}" class="text-slate-400 hover:text-white transition-colors" title="Open File Station">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div class="flex items-center justify-center my-1">
+                    <div class="relative w-16 h-16 flex items-center justify-center">
+                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 84 84">
+                            <circle class="gauge-ring-bg" cx="42" cy="42" r="34"></circle>
+                            <circle id="ringCpu" class="gauge-ring-fg" cx="42" cy="42" r="34" stroke="#f97316" stroke-dasharray="213.63" stroke-dashoffset="213.63"></circle>
+                        </svg>
+                        <span id="valCpuPct" class="absolute text-xs font-bold font-mono text-white">--%</span>
+                    </div>
+                </div>
+                <div id="metaCpu" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
+                    Loading CPU metrics...
+                </div>
+            </div>
+
+            <!-- Metric 2: RAM -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-memory"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">RAM</span>
+                    </div>
+                    <a href="{{ url_for('list_files', req_path='') }}" class="text-slate-400 hover:text-white transition-colors" title="Open File Station">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div class="flex items-center justify-center my-1">
+                    <div class="relative w-16 h-16 flex items-center justify-center">
+                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 84 84">
+                            <circle class="gauge-ring-bg" cx="42" cy="42" r="34"></circle>
+                            <circle id="ringRam" class="gauge-ring-fg" cx="42" cy="42" r="34" stroke="#22c55e" stroke-dasharray="213.63" stroke-dashoffset="213.63"></circle>
+                        </svg>
+                        <span id="valRamPct" class="absolute text-xs font-bold font-mono text-white">--%</span>
+                    </div>
+                </div>
+                <div id="metaRam" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
+                    Loading memory metrics...
+                </div>
+            </div>
+
+            <!-- Metric 3: STORAGE (Multi-Disk Aware) -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-hdd-fill"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Storage</span>
+                    </div>
+                    <a href="{{ url_for('settings_dashboard') }}#storage" class="text-slate-400 hover:text-white transition-colors" title="Storage & Quotas">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div id="storageSingleWrap" class="flex items-center justify-center my-1">
+                    <div class="relative w-16 h-16 flex items-center justify-center">
+                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 84 84">
+                            <circle class="gauge-ring-bg" cx="42" cy="42" r="34"></circle>
+                            <circle id="ringStorage" class="gauge-ring-fg" cx="42" cy="42" r="34" stroke="#f59e0b" stroke-dasharray="213.63" stroke-dashoffset="213.63"></circle>
+                        </svg>
+                        <span id="valStoragePct" class="absolute text-xs font-bold font-mono text-white">{{ stats.disk_pct }}%</span>
+                    </div>
+                </div>
+                <div id="storageMultiWrap" class="hidden space-y-1.5 my-1"></div>
+                <div id="metaStorage" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
+                    {{ (stats.disk_total_gb - stats.disk_free_gb)|round(1) }} GB / {{ stats.disk_total_gb }} GB
+                </div>
+            </div>
+
+            <!-- Metric 4: NETWORK -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-ethernet"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Network</span>
+                    </div>
+                    <a href="{{ url_for('settings_dashboard') }}" class="text-slate-400 hover:text-white transition-colors" title="Network & Settings">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div class="space-y-2 my-1">
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="text-sky-300 font-medium w-11 shrink-0 text-[11px]">&uarr; Up</span>
+                        <div class="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div id="barNetUp" class="h-full rounded-full bg-sky-400 transition-all duration-500" style="width:2%;"></div>
+                        </div>
+                        <span id="valNetUp" class="font-mono text-sky-300 text-[11px] w-20 text-right shrink-0">0.0 B/s</span>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="text-emerald-300 font-medium w-11 shrink-0 text-[11px]">&darr; Down</span>
+                        <div class="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div id="barNetDown" class="h-full rounded-full bg-emerald-400 transition-all duration-500" style="width:2%;"></div>
+                        </div>
+                        <span id="valNetDown" class="font-mono text-emerald-300 text-[11px] w-20 text-right shrink-0">0.0 B/s</span>
+                    </div>
+                </div>
+                <div id="metaNetwork" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
+                    Total Recv: -- &middot; Sent: --
+                </div>
+            </div>
+
+            <!-- Metric 5: NAS SERVICES & UPTIME -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-activity"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Services</span>
+                    </div>
+                    <a href="{{ url_for('nas_portal.samba_page') }}" class="text-slate-400 hover:text-white transition-colors" title="Service Status">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div class="space-y-1.5 my-1 text-xs">
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300 text-[11px]">Web File Station</span>
+                        <span class="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-300"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>Online</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300 text-[11px]">Samba (SMB)</span>
+                        <span id="svcSambaState" class="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300"><span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>Checking</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300 text-[11px]">Telegram Bot / 2FA</span>
+                        <span id="svcTgState" class="inline-flex items-center gap-1.5 font-mono text-[11px] {{ 'text-emerald-300' if stats.tg_enabled else 'text-slate-400' }}">
+                            <span class="w-1.5 h-1.5 rounded-full {{ 'bg-emerald-400' if stats.tg_enabled else 'bg-slate-500' }}"></span>
+                            {{ 'Active' if stats.tg_enabled else 'Disabled' }}
+                        </span>
+                    </div>
+                </div>
+                <div id="metaUptime" class="text-center text-[11px] font-mono text-slate-300/85 truncate pt-1 border-t border-white/10">
+                    Uptime: --
+                </div>
+            </div>
+
+            <!-- Metric 6: FIREWALL -->
+            <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="widget-icon-box"><i class="bi bi-shield-fill-check"></i></span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Firewall</span>
+                    </div>
+                    <a href="{{ url_for('settings_dashboard') }}" class="text-slate-400 hover:text-white transition-colors" title="Security Settings">
+                        <i class="bi bi-box-arrow-up-right text-xs"></i>
+                    </a>
+                </div>
+                <div class="flex flex-col items-center justify-center my-1 text-center">
+                    <div id="fwIconWrap" class="w-9 h-9 rounded-full bg-white/10 text-slate-300 flex items-center justify-center text-base mb-1 transition-colors">
+                        <i id="fwIcon" class="bi bi-shield"></i>
+                    </div>
+                    <div id="fwStatusLabel" class="text-xs font-bold text-slate-200">Checking...</div>
+                </div>
+                <div id="fwDetail" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
+                    Loading firewall status...
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {% else %}
+    <!-- STANDARD DEPARTMENT USER FLOATING GLASS PORTAL -->
+    <section class="flex flex-col gap-2.5 shrink-0">
+        <div class="flex items-center justify-between px-1">
+            <h2 class="section-eyebrow">My Workspace</h2>
+            <span class="text-[11px] font-mono text-slate-300/85" style="text-shadow:0 1px 4px rgba(0,0,0,0.5);">
+                {% if current_user.departments %}
+                    {{ current_user.departments | map(attribute='name') | join(' · ') }}
+                {% else %}
+                    Department User
+                {% endif %}
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <a href="{{ url_for('list_files', req_path='') }}" class="glass-widget rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3 no-underline group">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="widget-icon-box text-indigo-300"><i class="bi bi-folder2-open"></i></span>
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-200">File Station</span>
+                    </div>
+                    <i class="bi bi-box-arrow-up-right text-xs text-slate-400 group-hover:text-white"></i>
+                </div>
+                <div>
+                    <div class="text-xl font-bold font-mono text-white">{{ user_shares|length }} Folder(s)</div>
+                    <p class="text-xs text-slate-300/85 mt-1">Open your assigned department storage with your granted permissions.</p>
+                </div>
+                <div class="flex flex-wrap gap-1.5 pt-2 border-t border-white/10">
+                    {% if current_user.can_download %}<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/30">Download</span>{% endif %}
+                    {% if current_user.can_upload %}<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">Upload</span>{% endif %}
+                    {% if current_user.can_edit_delete %}<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/30">Edit/Delete</span>{% endif %}
+                    {% if current_user.can_share_link %}<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-teal-500/20 text-teal-200 border border-teal-400/30">Share Link</span>{% endif %}
+                    {% if current_user.can_upload_link %}<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">Upload Link</span>{% endif %}
+                </div>
+            </a>
+
+            <div class="glass-widget rounded-2xl p-4 sm:p-5 space-y-2.5">
+                <div class="flex items-center gap-2.5">
+                    <span class="widget-icon-box text-teal-300"><i class="bi bi-key-fill"></i></span>
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-200">Change Password</span>
+                </div>
+                <form id="selfPasswordForm" class="space-y-2 pt-0.5">
+                    <input type="password" id="selfCurrPw" placeholder="Current password" required class="w-full px-3 py-1.5 rounded-xl text-xs input-dark">
+                    <input type="password" id="selfNewPw" placeholder="New password (min. 4 chars)" required minlength="4" class="w-full px-3 py-1.5 rounded-xl text-xs input-dark">
+                    <button type="submit" class="w-full py-1.5 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white transition-colors">
+                        Update Password
+                    </button>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    <section class="flex flex-col gap-2.5 lg:flex-1 lg:min-h-0">
+        <h2 class="section-eyebrow px-1 shrink-0">Assigned Folders</h2>
+        {% if user_shares %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:overflow-y-auto pr-0.5 content-start">
+            {% for sh in user_shares %}
+            <a href="{{ url_for('list_files', req_path=sh.path) }}" class="glass-widget rounded-2xl p-3.5 flex items-center justify-between gap-3 no-underline group">
+                <div class="flex items-center gap-3 min-w-0">
+                    <span class="widget-icon-box text-amber-300"><i class="bi bi-folder-fill"></i></span>
+                    <div class="min-w-0">
+                        <div class="text-sm font-semibold text-white truncate group-hover:text-indigo-200 transition-colors">{{ sh.name }}</div>
+                        <div class="text-[11px] font-mono text-slate-300/80 truncate">/{{ sh.path }}</div>
+                    </div>
+                </div>
+                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded shrink-0 {{ 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' if sh.access_level == 'full' else ('bg-amber-500/20 text-amber-200 border border-amber-400/30' if sh.access_level == 'read_upload' else 'bg-sky-500/20 text-sky-200 border border-sky-400/30') }}">
+                    {{ sh.access_level.replace('_', ' + ') }}
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="glass-widget rounded-2xl p-5 text-center text-xs text-slate-300">
+            No department folders have been assigned to your account yet. Contact your administrator.
+        </div>
+        {% endif %}
+    </section>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const pwForm = document.getElementById('selfPasswordForm');
+if (pwForm) {
+    pwForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const curr = document.getElementById('selfCurrPw').value;
+        const next = document.getElementById('selfNewPw').value;
+        const r = await fetch('/api/account/password', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current_password: curr, new_password: next })
+        });
+        const data = await r.json();
+        portalPopup(
+            data.success ? 'Password Updated!' : 'Update Failed',
+            data.message || (data.success ? 'Your password has been updated.' : 'Could not update password.'),
+            !data.success
+        );
+        if (data.success) pwForm.reset();
+    });
+}
+
+{% if is_admin %}
+(function initLiveTelemetry() {
+    const CIRC = 213.63;
+
+    function fmtRate(bps) {
+        const v = Number(bps) || 0;
+        if (v >= 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB/s';
+        if (v >= 1024) return (v / 1024).toFixed(1) + ' KB/s';
+        return v.toFixed(1) + ' B/s';
+    }
+
+    function fmtBytes(b) {
+        const v = Number(b) || 0;
+        if (v >= 1024 ** 4) return (v / (1024 ** 4)).toFixed(2) + ' TB';
+        if (v >= 1024 ** 3) return (v / (1024 ** 3)).toFixed(1) + ' GB';
+        if (v >= 1024 ** 2) return (v / (1024 ** 2)).toFixed(1) + ' MB';
+        if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+        return v + ' B';
+    }
+
+    function ringColor(pct, baseColor) {
+        if (pct >= 85) return '#f43f5e';
+        if (pct >= 65) return '#f59e0b';
+        return baseColor;
+    }
+
+    function setRing(elId, pct, baseColor) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        el.style.strokeDashoffset = (CIRC * (1 - clamped / 100)).toFixed(2);
+        el.setAttribute('stroke', ringColor(clamped, baseColor));
+    }
+
+    async function pollTelemetry() {
+        try {
+            const res = await fetch('/api/nas/telemetry?t=' + Date.now(), { cache: 'no-store' });
+            if (!res.ok) return;
+            const d = await res.json();
+            if (!d.success) return;
+
+            // CPU
+            setRing('ringCpu', d.cpu.percent, '#f97316');
+            const cpuVal = document.getElementById('valCpuPct');
+            if (cpuVal) cpuVal.textContent = d.cpu.percent.toFixed(1) + '%';
+            const cpuParts = [`${d.cpu.physical_cores}P/${d.cpu.logical_cores}L`];
+            if (d.cpu.temp !== null && d.cpu.temp !== undefined) cpuParts.push(`${d.cpu.temp}\u00B0C`);
+            if (d.cpu.load_1m !== null && d.cpu.load_1m !== undefined) cpuParts.push(`Load ${d.cpu.load_1m.toFixed(2)}`);
+            const metaCpu = document.getElementById('metaCpu');
+            if (metaCpu) metaCpu.textContent = cpuParts.join(' \u00B7 ');
+
+            // RAM
+            setRing('ringRam', d.ram.percent, '#22c55e');
+            const ramVal = document.getElementById('valRamPct');
+            if (ramVal) ramVal.textContent = d.ram.percent.toFixed(1) + '%';
+            const metaRam = document.getElementById('metaRam');
+            if (metaRam) metaRam.textContent = `${d.ram.used_gb} GB / ${d.ram.total_gb} GB`;
+
+            // Storage (Single-Disk Gauge or Multi-Disk Mount Bars)
+            const mounts = Array.isArray(d.storage.mounts) ? d.storage.mounts : [];
+            const singleWrap = document.getElementById('storageSingleWrap');
+            const multiWrap = document.getElementById('storageMultiWrap');
+            const metaSt = document.getElementById('metaStorage');
+            if (mounts.length >= 2 && singleWrap && multiWrap) {
+                singleWrap.classList.add('hidden');
+                multiWrap.classList.remove('hidden');
+                multiWrap.innerHTML = mounts.slice(0, 3).map(m => {
+                    const pct = Math.max(0, Math.min(100, Number(m.percent) || 0));
+                    const barCls = pct >= 85 ? 'bg-rose-400' : (pct >= 65 ? 'bg-amber-400' : 'bg-emerald-400');
+                    const lbl = String(m.label || 'Disk').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    return `
+                        <div class="space-y-0.5">
+                            <div class="flex items-center justify-between gap-2 text-[10px] font-mono">
+                                <span class="text-slate-200 truncate" title="${lbl}">${lbl}</span>
+                                <span class="text-slate-300 shrink-0">${m.used_gb}/${m.total_gb}G (${pct.toFixed(0)}%)</span>
+                            </div>
+                            <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                <div class="h-full rounded-full ${barCls} transition-all duration-500" style="width:${pct.toFixed(1)}%;"></div>
+                            </div>
+                        </div>`;
+                }).join('');
+                const totUsed = mounts.reduce((a, m) => a + (Number(m.used_gb) || 0), 0).toFixed(1);
+                const totCap = mounts.reduce((a, m) => a + (Number(m.total_gb) || 0), 0).toFixed(1);
+                if (metaSt) metaSt.textContent = `${mounts.length} Disks \u00B7 ${totUsed} / ${totCap} GB`;
+            } else {
+                if (singleWrap) singleWrap.classList.remove('hidden');
+                if (multiWrap) multiWrap.classList.add('hidden');
+                setRing('ringStorage', d.storage.percent, '#f59e0b');
+                const stVal = document.getElementById('valStoragePct');
+                if (stVal) stVal.textContent = d.storage.percent.toFixed(1) + '%';
+                if (metaSt) metaSt.textContent = `${d.storage.used_gb} GB / ${d.storage.total_gb} GB`;
+            }
+
+            // Network
+            const upBps = d.network.up_bps || 0;
+            const downBps = d.network.down_bps || 0;
+            const maxRef = Math.max(1024 * 1024, upBps, downBps);
+            const upBar = document.getElementById('barNetUp');
+            const dnBar = document.getElementById('barNetDown');
+            if (upBar) upBar.style.width = Math.max(2, Math.min(100, (upBps / maxRef) * 100)).toFixed(1) + '%';
+            if (dnBar) dnBar.style.width = Math.max(2, Math.min(100, (downBps / maxRef) * 100)).toFixed(1) + '%';
+            const valUp = document.getElementById('valNetUp');
+            const valDn = document.getElementById('valNetDown');
+            if (valUp) valUp.textContent = fmtRate(upBps);
+            if (valDn) valDn.textContent = fmtRate(downBps);
+            const metaNet = document.getElementById('metaNetwork');
+            if (metaNet) metaNet.textContent = `Total Recv: ${fmtBytes(d.network.total_recv_bytes)} \u00B7 Sent: ${fmtBytes(d.network.total_sent_bytes)}`;
+
+            // Services & Samba Card
+            const smb = d.services.samba || { state: 'unknown', label: 'Unknown', detail: '' };
+            const smbActive = smb.state === 'active';
+            const cardSmb = document.getElementById('cardSambaStatus');
+            if (cardSmb) {
+                if (smbActive) {
+                    cardSmb.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30';
+                    cardSmb.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Active</span>';
+                } else {
+                    cardSmb.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30';
+                    cardSmb.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span><span>${smb.label}</span>`;
+                }
+            }
+            const cardSmbDet = document.getElementById('cardSambaDetail');
+            if (cardSmbDet && smb.detail) cardSmbDet.textContent = smb.detail;
+
+            const svcSmb = document.getElementById('svcSambaState');
+            if (svcSmb) {
+                const dotCls = smbActive ? 'bg-emerald-400' : 'bg-amber-400';
+                const txtCls = smbActive ? 'text-emerald-300' : 'text-amber-300';
+                svcSmb.className = `inline-flex items-center gap-1.5 font-mono text-[11px] ${txtCls}`;
+                svcSmb.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>${smb.label}`;
+            }
+
+            const linksEl = document.getElementById('cardActiveLinksCount');
+            if (linksEl) linksEl.textContent = d.services.active_links;
+            const trashEl = document.getElementById('cardTrashCount');
+            if (trashEl) trashEl.textContent = d.services.trash_count;
+            const upEl = document.getElementById('metaUptime');
+            if (upEl) upEl.textContent = `Uptime: ${d.services.uptime}`;
+
+            // Firewall
+            const fw = d.firewall || { active: false, label: 'Disabled', detail: 'Unknown' };
+            const fwWrap = document.getElementById('fwIconWrap');
+            const fwIcon = document.getElementById('fwIcon');
+            const fwLbl = document.getElementById('fwStatusLabel');
+            const fwDet = document.getElementById('fwDetail');
+            if (fw.active) {
+                if (fwWrap) fwWrap.className = 'w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 flex items-center justify-center text-base mb-1';
+                if (fwIcon) fwIcon.className = 'bi bi-check-lg';
+                if (fwLbl) { fwLbl.className = 'text-xs font-bold text-emerald-300'; fwLbl.textContent = fw.label; }
+            } else {
+                if (fwWrap) fwWrap.className = 'w-9 h-9 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/30 flex items-center justify-center text-base mb-1';
+                if (fwIcon) fwIcon.className = 'bi bi-x-lg';
+                if (fwLbl) { fwLbl.className = 'text-xs font-bold text-rose-400'; fwLbl.textContent = fw.label; }
+            }
+            if (fwDet) fwDet.textContent = fw.detail;
+
+            const upd = document.getElementById('telemetryUpdatedAt');
+            if (upd) upd.textContent = `Live \u00B7 ${d.updated_at}`;
+        } catch (err) {
+            // Silently retry on next tick
+        }
+    }
+
+    pollTelemetry();
+    setInterval(pollTelemetry, 3000);
+})();
+{% endif %}
+</script>
+{% endblock %}

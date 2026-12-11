@@ -1,0 +1,1173 @@
+{% extends "base_portal.html" %}
+{% block title %}User & Department Management - NoraNAS{% endblock %}
+
+{% block header_crumb %}
+<span class="text-slate-600">/</span>
+<span class="text-xs font-semibold text-teal-300">User Management</span>
+{% endblock %}
+
+{% block content %}
+<div class="portal-surface rounded-2xl p-4 sm:p-6 space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div>
+            <h1 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                <i class="bi bi-people-fill text-teal-400"></i>
+                <span>Users, Departments & Folder Access</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">Manage accounts, department groups, shared folders, and granular download/upload/link permissions.</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button type="button" id="umPrimaryActionBtn" onclick="openUserModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white transition-colors flex items-center gap-1.5">
+                <i class="bi bi-person-plus-fill"></i><span>Add User</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="flex flex-wrap gap-1.5 border-b border-white/10 pb-3">
+        <button type="button" id="umTabBtn-users" onclick="switchUmTab('users')" class="um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-teal-500/20 text-teal-200 border border-teal-500/35">
+            <i class="bi bi-person-badge mr-1"></i>Users (<span id="countUsers">0</span>)
+        </button>
+        <button type="button" id="umTabBtn-departments" onclick="switchUmTab('departments')" class="um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-diagram-3 mr-1"></i>Departments (<span id="countDepts">0</span>)
+        </button>
+        <button type="button" id="umTabBtn-shares" onclick="switchUmTab('shares')" class="um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-folder-symlink mr-1"></i>Shared Folders (<span id="countShares">0</span>)
+        </button>
+        <button type="button" id="umTabBtn-matrix" onclick="switchUmTab('matrix')" class="um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-shield-check mr-1"></i>Access Matrix (ACL)
+        </button>
+    </div>
+
+    <!-- TAB 1: USERS -->
+    <section id="umTab-users" class="space-y-3">
+        <!-- Search, Filter & Pagination Bar -->
+        <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-white/[0.03] border border-white/10">
+            <div class="relative flex-1 min-w-[180px]">
+                <i class="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="userSearchInput" oninput="resetUserPageAndRender()" placeholder="Search username or display name..." class="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs input-dark">
+            </div>
+            <select id="userDeptFilter" onchange="resetUserPageAndRender()" class="px-2.5 py-1.5 rounded-lg text-xs input-dark">
+                <option value="all" class="bg-slate-900">All Departments</option>
+                <option value="none" class="bg-slate-900">No Department</option>
+            </select>
+            <select id="userStatusFilter" onchange="resetUserPageAndRender()" class="px-2.5 py-1.5 rounded-lg text-xs input-dark">
+                <option value="all" class="bg-slate-900">All Status</option>
+                <option value="active" class="bg-slate-900">Active Only</option>
+                <option value="inactive" class="bg-slate-900">Inactive Only</option>
+            </select>
+            <span id="usersPageSummary" class="text-[11px] font-mono text-slate-400 px-1.5"></span>
+        </div>
+        <div id="usersListContainer" class="space-y-2 max-h-[54vh] overflow-y-auto pr-1">
+            <div class="space-y-2 p-2" aria-busy="true">
+                <div class="skeleton-bar h-11 w-full"></div>
+                <div class="skeleton-bar h-11 w-full"></div>
+                <div class="skeleton-bar h-11 w-5/6"></div>
+                <div class="text-center text-[11px] text-slate-300 pt-1">Loading user accounts...</div>
+            </div>
+        </div>
+        <div id="usersPaginationBar" class="hidden flex items-center justify-between pt-2 border-t border-white/10 text-xs text-slate-300">
+            <span id="usersPageInfo" class="font-mono text-[11px] text-slate-400"></span>
+            <div class="flex items-center gap-1.5">
+                <button type="button" id="usersPrevBtn" onclick="changeUsersPage(-1)" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40"><i class="bi bi-chevron-left"></i> Prev</button>
+                <button type="button" id="usersNextBtn" onclick="changeUsersPage(1)" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40">Next <i class="bi bi-chevron-right"></i></button>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 2: DEPARTMENTS -->
+    <section id="umTab-departments" class="hidden space-y-4">
+        <div id="departmentsListContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1"></div>
+    </section>
+
+    <!-- TAB 3: SHARED FOLDERS -->
+    <section id="umTab-shares" class="hidden space-y-4">
+        <div id="sharesListContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1"></div>
+    </section>
+
+    <!-- TAB 4: ACCESS MATRIX -->
+    <section id="umTab-matrix" class="hidden space-y-5">
+        <div class="p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-xs text-sky-200 leading-relaxed">
+            <i class="bi bi-shield-lock-fill mr-1.5"></i>
+            Users assigned to a <strong>Department</strong> strictly follow their <strong>Department Access Matrix</strong> and cannot be bypassed individually below. Direct User Access only applies to standalone users with no department assigned.
+        </div>
+        <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Department Access Matrix</h3>
+            <div id="deptMatrixContainer" class="overflow-auto max-h-[42vh] rounded-xl border border-white/10"></div>
+        </div>
+        <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Direct User Access (Standalone Users Only)</h3>
+            <div id="userMatrixContainer" class="overflow-auto max-h-[42vh] rounded-xl border border-white/10"></div>
+        </div>
+    </section>
+</div>
+
+<!-- Add Department Modal -->
+<div id="createDeptModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-md flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-diagram-3-fill text-indigo-400"></i><span>Add Department</span></h3>
+            <button type="button" onclick="closeCreateDeptModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="createDeptForm" class="p-5 space-y-4">
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="deptNameInput">Department Name</label>
+                <input type="text" id="deptNameInput" placeholder="e.g. Finance, HRD, IT" required maxlength="50" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="deptDescInput">Description (Optional)</label>
+                <input type="text" id="deptDescInput" placeholder="e.g. Finance & Accounting Division" maxlength="120" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeCreateDeptModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5">
+                    <i class="bi bi-plus-lg"></i><span>Add Department</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Add Shared Folder Modal -->
+<div id="createShareModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-folder-plus text-amber-400"></i><span>Add Shared Folder</span></h3>
+            <button type="button" onclick="closeCreateShareModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="createShareForm" class="p-5 overflow-y-auto space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="shareNameInput">Share Name</label>
+                    <input type="text" id="shareNameInput" oninput="syncSharePathWithDisk()" placeholder="e.g. Finance" required maxlength="48" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="sharePathInput">Folder Path</label>
+                    <div class="flex gap-1.5">
+                        <input type="text" id="sharePathInput" placeholder="e.g. Finance" class="flex-1 min-w-0 px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                        <select id="existingRootFoldersSelect" onchange="if(this.value){document.getElementById('sharePathInput').value=this.value; if(!document.getElementById('shareNameInput').value) document.getElementById('shareNameInput').value=this.value;}" class="px-2 py-2 rounded-xl text-xs input-dark max-w-[105px]" title="Pick existing folder">
+                            <option value="">Existing...</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="shareTargetDiskSelect">Target Storage Disk (SSD / HDD)</label>
+                <select id="shareTargetDiskSelect" onchange="syncSharePathWithDisk()" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    <option value="root" class="bg-slate-900">NAS Root (Default)</option>
+                </select>
+                <div id="shareDiskHint" class="hidden mt-2 text-[11px] px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-400/25 text-sky-200"></div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="shareDescInput">Description (Optional)</label>
+                <input type="text" id="shareDescInput" placeholder="Optional description" maxlength="160" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 grid grid-cols-2 gap-2.5 text-xs text-slate-200">
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="shareWebChk" checked class="rounded accent-indigo-500"><span>Show in Web File Station</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="shareSambaChk" checked class="rounded accent-amber-500"><span>Enable Samba SMB</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="shareRoChk" class="rounded accent-slate-400"><span>Read-Only</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="shareRecycleChk" checked class="rounded accent-teal-500"><span>Recycle Bin</span></label>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeCreateShareModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white flex items-center gap-1.5">
+                    <i class="bi bi-folder-plus"></i><span>Create Share Folder</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Add / Edit User Modal (does not close on accidental outside click) -->
+<div id="userFormModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 id="userModalTitle" class="text-sm font-bold text-white">Add User</h3>
+            <button type="button" onclick="closeUserModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="userModalForm" class="p-5 overflow-y-auto space-y-4">
+            <input type="hidden" id="umUserId">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Username</label>
+                    <input type="text" id="umUsername" required placeholder="e.g. budi" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Display Name</label>
+                    <input type="text" id="umDisplayName" placeholder="e.g. Budi Santoso" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Password</label>
+                    <input type="password" id="umPassword" placeholder="Min. 4 characters" autocomplete="new-password" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Role</label>
+                    <select id="umRole" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                        <option value="user" class="bg-slate-900">Department User</option>
+                        <option value="admin" class="bg-slate-900">Administrator</option>
+                    </select>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1.5">Departments</label>
+                <div id="umDeptCheckboxes" class="flex flex-wrap gap-2 p-3 rounded-xl bg-black/25 border border-white/10 min-h-[44px]"></div>
+            </div>
+
+            <div class="space-y-2 p-3.5 rounded-xl bg-white/[0.03] border border-white/10">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-teal-300">Feature Permissions</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-200">
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umCanDownload" checked class="accent-sky-500"><span>Can Download Files</span></label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umCanUpload" class="accent-emerald-500"><span>Can Upload Files/Folders</span></label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umCanEdit" class="accent-amber-500"><span>Can Edit / Move / Delete</span></label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umCanShareLink" class="accent-teal-500"><span>Can Create Share Links</span></label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umCanUploadLink" class="accent-indigo-500"><span>Can Create Upload Links</span></label>
+                    <label id="umActiveLabel" class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="umActive" checked class="accent-emerald-500"><span>Active (uncheck = Inactive)</span></label>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
+                    <div>
+                        <label class="block text-[11px] text-slate-400 mb-1">Max Share Link Hours (0 = Unlimited)</label>
+                        <input type="number" id="umMaxLinkHours" min="0" value="0" class="w-full px-3 py-1.5 rounded-lg text-xs input-dark">
+                    </div>
+                    <div class="flex items-end pb-1.5">
+                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" id="umSyncSamba" class="accent-amber-500"><span>Sync Samba Account (Linux)</span></label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeUserModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white">Save User</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit Department Modal -->
+<div id="deptEditModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-md flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-diagram-3-fill text-indigo-400"></i><span>Edit Department</span></h3>
+            <button type="button" onclick="closeDeptEditModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="deptEditForm" class="p-5 space-y-4">
+            <input type="hidden" id="editDeptId">
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Department Name</label>
+                <input type="text" id="editDeptName" required maxlength="50" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Description</label>
+                <input type="text" id="editDeptDesc" maxlength="120" placeholder="Optional description" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeDeptEditModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white">Save Department</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit Shared Folder Modal -->
+<div id="shareEditModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-folder-fill text-amber-400"></i><span>Edit Shared Folder</span></h3>
+            <button type="button" onclick="closeShareEditModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="shareEditForm" class="p-5 overflow-y-auto space-y-4">
+            <input type="hidden" id="editShareId">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="editShareName">Share Name</label>
+                    <input type="text" id="editShareName" required maxlength="48" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="editSharePath">Folder Path</label>
+                    <div class="flex gap-1.5">
+                        <input type="text" id="editSharePath" oninput="updateEditShareDiskHint()" placeholder="Leave blank for /" class="flex-1 min-w-0 px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                        <select id="editShareFolderSelect" onchange="if(this.value){document.getElementById('editSharePath').value=this.value; updateEditShareDiskHint();}" class="px-2 py-2 rounded-xl text-xs input-dark max-w-[105px]" title="Pick existing folder">
+                            <option value="">Existing...</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400" for="editShareDiskSelect">Target Storage Disk (SSD / HDD)</label>
+                    <span id="editShareCurrentDiskBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-slate-200"></span>
+                </div>
+                <select id="editShareDiskSelect" onchange="updateEditShareDiskHint()" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    <option value="root" class="bg-slate-900">NAS Root (Default)</option>
+                </select>
+                <div id="editShareDiskHint" class="hidden mt-2 text-[11px] px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-400/25 text-sky-200"></div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="editShareDesc">Description (Optional)</label>
+                <input type="text" id="editShareDesc" maxlength="160" placeholder="Optional description" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+            </div>
+            <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 grid grid-cols-2 gap-2.5 text-xs text-slate-200">
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="editShareWeb" class="rounded accent-indigo-500"><span>Show in Web File Station</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="editShareSamba" class="rounded accent-amber-500"><span>Enable Samba SMB</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="editShareBrowse" class="rounded accent-sky-500"><span>Browseable on Network</span></label>
+                <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="editShareRecycle" class="rounded accent-teal-500"><span>Recycle Bin</span></label>
+                <label class="flex items-center gap-2 cursor-pointer col-span-2"><input type="checkbox" id="editShareRo" class="rounded accent-rose-500"><span>Force Read-Only</span></label>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeShareEditModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white">Save Share</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let _nasState = { users: [], departments: [], shares: [], root_folders: [] };
+let _usersPage = 1;
+const USERS_PER_PAGE = 10;
+const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+window.resetUserPageAndRender = function() {
+    _usersPage = 1;
+    renderUsers();
+};
+
+window.changeUsersPage = function(delta) {
+    _usersPage = Math.max(1, _usersPage + delta);
+    renderUsers();
+};
+
+window.openCreateDeptModal = function() {
+    const form = document.getElementById('createDeptForm');
+    if (form) form.reset();
+    const modal = document.getElementById('createDeptModal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => document.getElementById('deptNameInput')?.focus(), 40);
+    }
+};
+window.closeCreateDeptModal = function() {
+    const modal = document.getElementById('createDeptModal');
+    if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+};
+
+window.openCreateShareModal = async function() {
+    const form = document.getElementById('createShareForm');
+    if (form) form.reset();
+    document.getElementById('shareWebChk').checked = true;
+    document.getElementById('shareSambaChk').checked = true;
+    document.getElementById('shareRecycleChk').checked = true;
+    if (_nasDiskTargets.length === 0) await loadShareDiskTargets();
+    syncSharePathWithDisk();
+    const modal = document.getElementById('createShareModal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => document.getElementById('shareNameInput')?.focus(), 40);
+    }
+};
+window.closeCreateShareModal = function() {
+    const modal = document.getElementById('createShareModal');
+    if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+};
+
+window.switchUmTab = function(tab) {
+    ['users', 'departments', 'shares', 'matrix'].forEach(t => {
+        const sec = document.getElementById('umTab-' + t);
+        const btn = document.getElementById('umTabBtn-' + t);
+        if (!sec || !btn) return;
+        if (t === tab) {
+            sec.classList.remove('hidden');
+            btn.className = 'um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-teal-500/20 text-teal-200 border border-teal-500/35';
+        } else {
+            sec.classList.add('hidden');
+            btn.className = 'um-tab-btn px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10';
+        }
+    });
+    const cta = document.getElementById('umPrimaryActionBtn');
+    if (cta) {
+        if (tab === 'users') {
+            cta.classList.remove('hidden');
+            cta.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white transition-colors flex items-center gap-1.5';
+            cta.innerHTML = '<i class="bi bi-person-plus-fill"></i><span>Add User</span>';
+            cta.onclick = () => openUserModal();
+        } else if (tab === 'departments') {
+            cta.classList.remove('hidden');
+            cta.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors flex items-center gap-1.5';
+            cta.innerHTML = '<i class="bi bi-diagram-3-fill"></i><span>Add Department</span>';
+            cta.onclick = () => openCreateDeptModal();
+        } else if (tab === 'shares') {
+            cta.classList.remove('hidden');
+            cta.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors flex items-center gap-1.5';
+            cta.innerHTML = '<i class="bi bi-folder-plus"></i><span>Add Shared Folder</span>';
+            cta.onclick = () => openCreateShareModal();
+        } else {
+            cta.classList.add('hidden');
+        }
+    }
+};
+
+async function loadNasState() {
+    const r = await fetch('/api/nas/state', { cache: 'no-store', credentials: 'same-origin' });
+    const data = await r.json();
+    if (!data.success) {
+        showPortalToast(data.message || 'Failed to load data', true);
+        return;
+    }
+    _nasState = data;
+    document.getElementById('countUsers').textContent = data.users.length;
+    document.getElementById('countDepts').textContent = data.departments.length;
+    document.getElementById('countShares').textContent = data.shares.length;
+    const deptFilterEl = document.getElementById('userDeptFilter');
+    if (deptFilterEl) {
+        const curVal = deptFilterEl.value || 'all';
+        deptFilterEl.innerHTML = '<option value="all" class="bg-slate-900">All Departments</option><option value="none" class="bg-slate-900">No Department</option>'
+            + (data.departments || []).map(d => `<option value="${d.id}" class="bg-slate-900">${esc(d.name)}</option>`).join('');
+        deptFilterEl.value = Array.from(deptFilterEl.options).some(o => o.value === curVal) ? curVal : 'all';
+    }
+    renderUsers();
+    renderDepartments();
+    renderShares();
+    renderMatrices();
+
+    const folderOpts = '<option value="">Existing...</option>' + (data.root_folders || []).map(f => `<option value="${esc(f)}" class="bg-slate-900">${esc(f)}</option>`).join('');
+    const sel = document.getElementById('existingRootFoldersSelect');
+    if (sel) sel.innerHTML = folderOpts;
+    const editSel = document.getElementById('editShareFolderSelect');
+    if (editSel) editSel.innerHTML = folderOpts;
+}
+
+function renderUsers() {
+    const el = document.getElementById('usersListContainer');
+    const summaryEl = document.getElementById('usersPageSummary');
+    const pagerBar = document.getElementById('usersPaginationBar');
+    const pageInfo = document.getElementById('usersPageInfo');
+    const prevBtn = document.getElementById('usersPrevBtn');
+    const nextBtn = document.getElementById('usersNextBtn');
+    if (!el) return;
+
+    const q = (document.getElementById('userSearchInput')?.value || '').trim().toLowerCase();
+    const deptFilter = document.getElementById('userDeptFilter')?.value || 'all';
+    const statusFilter = document.getElementById('userStatusFilter')?.value || 'all';
+
+    let filtered = (_nasState.users || []).filter(u => {
+        if (q) {
+            const hay = `${u.username || ''} ${u.display_name || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        if (statusFilter === 'active' && !u.is_active) return false;
+        if (statusFilter === 'inactive' && u.is_active) return false;
+        const dIds = (u.department_ids || []).map(String);
+        if (deptFilter === 'none' && dIds.length > 0) return false;
+        if (deptFilter !== 'all' && deptFilter !== 'none' && !dIds.includes(deptFilter)) return false;
+        return true;
+    });
+
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / USERS_PER_PAGE));
+    if (_usersPage > totalPages) _usersPage = totalPages;
+    const startIdx = (_usersPage - 1) * USERS_PER_PAGE;
+    const pageItems = filtered.slice(startIdx, startIdx + USERS_PER_PAGE);
+
+    if (summaryEl) {
+        summaryEl.textContent = total === 0 ? '0 users' : `${startIdx + 1}-${Math.min(total, startIdx + USERS_PER_PAGE)} / ${total}`;
+    }
+    if (pagerBar) {
+        if (totalPages > 1) {
+            pagerBar.classList.remove('hidden');
+            if (pageInfo) pageInfo.textContent = `Page ${_usersPage} of ${totalPages} (${total} users)`;
+            if (prevBtn) prevBtn.disabled = (_usersPage <= 1);
+            if (nextBtn) nextBtn.disabled = (_usersPage >= totalPages);
+        } else {
+            pagerBar.classList.add('hidden');
+        }
+    }
+
+    if (pageItems.length === 0) {
+        el.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">No matching users found.</div>';
+        return;
+    }
+    el.innerHTML = pageItems.map(u => {
+        const isRootAdmin = u.username === 'admin';
+        const deptPills = (u.departments || []).map(d => `<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">${esc(d.name)}</span>`).join('');
+        const perms = [];
+        if (u.role === 'admin') {
+            perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-500/30 font-semibold">Full Admin</span>');
+        } else {
+            if (u.can_download) perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">DL</span>');
+            if (u.can_upload) perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">UL</span>');
+            if (u.can_edit_delete) perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">Edit/Del</span>');
+            if (u.can_share_link) perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300">Share</span>');
+            if (u.can_upload_link) perms.push('<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300">UpLink</span>');
+            if (u.max_link_hours > 0) perms.push(`<span class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">${u.max_link_hours}h</span>`);
+        }
+        const statusPill = u.is_active
+            ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Active</span>'
+            : '<span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">Inactive</span>';
+        const toggleBtn = isRootAdmin ? '' : (
+            u.is_active
+                ? `<button type="button" onclick="toggleUserActive(${u.id}, '${esc(u.username)}', false)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30" title="Set user inactive (suspend login)"><i class="bi bi-pause-circle mr-1"></i>Inactive</button>`
+                : `<button type="button" onclick="toggleUserActive(${u.id}, '${esc(u.username)}', true)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30" title="Activate user account"><i class="bi bi-play-circle mr-1"></i>Activate</button>`
+        );
+        const delBtn = isRootAdmin ? '' : `<button type="button" onclick="removeUser(${u.id}, '${esc(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete user"><i class="bi bi-trash"></i></button>`;
+        const rowTone = u.is_active ? 'bg-white/[0.03] border-white/10' : 'bg-rose-500/[0.04] border-rose-500/20 opacity-85';
+        return `
+        <div class="px-3.5 py-2.5 rounded-xl border ${rowTone} flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 flex-1">
+                <span class="font-bold text-xs sm:text-sm text-white truncate max-w-[180px]">${esc(u.display_name || u.username)}</span>
+                <span class="font-mono text-[11px] text-slate-400">@${esc(u.username)}</span>
+                ${statusPill}
+                ${deptPills}
+                <span class="hidden lg:inline text-slate-600">|</span>
+                <div class="flex flex-wrap items-center gap-1">${perms.join('') || '<span class="text-[10px] text-slate-500">Preview only</span>'}</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                ${toggleBtn}
+                <button type="button" onclick="openUserModal(${u.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10"><i class="bi bi-pencil mr-1"></i>Edit</button>
+                ${delBtn}
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function renderDepartments() {
+    const el = document.getElementById('departmentsListContainer');
+    if (!el) return;
+    if (_nasState.departments.length === 0) {
+        el.innerHTML = '<div class="col-span-full text-center py-8 text-xs text-slate-400">No departments yet. Create departments like Finance, HRD, or IT above.</div>';
+        return;
+    }
+    el.innerHTML = _nasState.departments.map(d => `
+        <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                    <i class="bi bi-diagram-3-fill text-indigo-400"></i>
+                    <span class="font-bold text-sm text-white truncate">${esc(d.name)}</span>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-slate-300">${d.member_count || 0} member(s)</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1 truncate">${esc(d.description || 'No description')}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="openDeptEditModal(${d.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Edit department"><i class="bi bi-pencil mr-1"></i>Edit</button>
+                <button type="button" onclick="removeDept(${d.id}, '${esc(d.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete department"><i class="bi bi-trash"></i></button>
+            </div>
+        </div>`).join('');
+}
+
+function renderShares() {
+    const el = document.getElementById('sharesListContainer');
+    if (!el) return;
+    if (_nasState.shares.length === 0) {
+        el.innerHTML = '<div class="col-span-full text-center py-8 text-xs text-slate-400">No shared folders configured.</div>';
+        return;
+    }
+    el.innerHTML = _nasState.shares.map(s => {
+        const dKind = s.disk_kind || 'Disk';
+        const dMount = s.disk_mount || '/';
+        const diskCls = dKind.includes('SSD')
+            ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+            : (dKind === 'HDD' ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30' : 'bg-white/10 text-slate-300 border border-white/15');
+        return `
+        <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 flex items-start justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                    <i class="bi bi-folder-fill text-amber-400 text-base"></i>
+                    <span class="font-bold text-sm text-white truncate">${esc(s.name)}</span>
+                    <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded ${diskCls}" title="${esc(s.disk_device || '')}"><i class="bi bi-hdd-fill mr-1"></i>${esc(dKind)} &middot; ${esc(dMount)}</span>
+                    ${s.enable_web ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">Web</span>' : ''}
+                    ${s.enable_samba ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">Samba</span>' : ''}
+                    ${s.read_only ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-300">RO</span>' : ''}
+                </div>
+                <div class="font-mono text-xs text-slate-400">/${esc(s.path)}</div>
+                <p class="text-[11px] text-slate-500 truncate">${esc(s.description || '')}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="openShareEditModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Edit shared folder"><i class="bi bi-pencil mr-1"></i>Edit</button>
+                <button type="button" onclick="removeShare(${s.id}, '${esc(s.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share mapping (keeps files)"><i class="bi bi-trash"></i></button>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function buildMatrixTable(subjects, subjectType) {
+    const shares = _nasState.shares || [];
+    if (subjects.length === 0 || shares.length === 0) {
+        return `<div class="p-6 text-center text-xs text-slate-400">Create at least one ${subjectType} and one shared folder to assign permissions.</div>`;
+    }
+    const permLookup = {};
+    shares.forEach(s => {
+        (s.permissions || []).forEach(p => {
+            if (p.subject_type === subjectType) {
+                permLookup[`${s.id}:${p.subject_id}`] = p.access_level;
+            }
+        });
+    });
+
+    const headCols = shares.map(s => {
+        const isRoot = !s.path || s.path === '';
+        const rootTag = isRoot ? ' <span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">All Folders</span>' : '';
+        return `<th class="px-3 py-2.5 text-left text-[11px] font-semibold text-slate-200 whitespace-nowrap"><i class="bi bi-folder-fill text-amber-400 mr-1"></i>${esc(s.name)}${rootTag}<div class="text-[10px] font-mono text-slate-400 font-normal">/${esc(s.path)}</div></th>`;
+    }).join('');
+    const bodyRows = subjects.map(sub => {
+        const label = subjectType === 'department' ? sub.name : `${sub.display_name || sub.username} (@${sub.username})`;
+        const hasAssignedDept = (subjectType === 'user') && ((sub.department_ids || []).length > 0);
+        if (hasAssignedDept) {
+            const deptList = (sub.departments || []).map(d => esc(d.name)).join(', ');
+            return `<tr class="border-t border-white/5 bg-white/[0.015]">
+                <td class="px-3 py-2.5 text-xs font-semibold text-slate-300 whitespace-nowrap">${esc(label)}</td>
+                <td colspan="${shares.length}" class="px-3 py-2.5 text-xs text-amber-300/90">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px]">
+                        <i class="bi bi-lock-fill text-amber-400"></i>
+                        <span>Managed by Department: <strong>${deptList}</strong> (direct ACL bypass disabled)</span>
+                    </span>
+                </td>
+            </tr>`;
+        }
+        const cells = shares.map(s => {
+            const cur = permLookup[`${s.id}:${sub.id}`] || 'none';
+            const cls = cur === 'full' ? 'border-emerald-500/50 text-emerald-300 bg-emerald-500/10'
+                      : cur === 'read_upload' ? 'border-amber-500/50 text-amber-300 bg-amber-500/10'
+                      : cur === 'read' ? 'border-sky-500/50 text-sky-300 bg-sky-500/10'
+                      : 'border-white/10 text-slate-400 bg-black/40';
+            return `<td class="px-3 py-2">
+                <select onchange="saveAcl(${s.id}, '${subjectType}', ${sub.id}, this.value, this)" class="px-2.5 py-1.5 rounded-lg text-xs border ${cls} outline-none cursor-pointer">
+                    <option value="none" class="bg-slate-900 text-slate-300" ${cur==='none'?'selected':''}>No Access</option>
+                    <option value="read" class="bg-slate-900 text-sky-300" ${cur==='read'?'selected':''}>Read Only</option>
+                    <option value="read_upload" class="bg-slate-900 text-amber-300" ${cur==='read_upload'?'selected':''}>Read + Upload</option>
+                    <option value="full" class="bg-slate-900 text-emerald-300" ${cur==='full'?'selected':''}>Full Access (Full Control)</option>
+                </select>
+            </td>`;
+        }).join('');
+        return `<tr class="border-t border-white/5 hover:bg-white/[0.02]"><td class="px-3 py-2.5 text-xs font-semibold text-slate-100 whitespace-nowrap">${esc(label)}</td>${cells}</tr>`;
+    }).join('');
+
+    return `<table class="w-full text-left"><thead class="bg-slate-950/90 sticky top-0 z-10 backdrop-blur-md"><tr><th class="px-3 py-2.5 text-[11px] font-bold uppercase text-slate-400">${subjectType}</th>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+}
+
+function renderMatrices() {
+    document.getElementById('deptMatrixContainer').innerHTML = buildMatrixTable(_nasState.departments, 'department');
+    const nonAdmins = (_nasState.users || []).filter(u => u.role !== 'admin');
+    document.getElementById('userMatrixContainer').innerHTML = buildMatrixTable(nonAdmins, 'user');
+}
+
+window.saveAcl = async function(shareId, subjectType, subjectId, level) {
+    const levelNames = { none: 'No Access', read: 'Read Only', read_upload: 'Read + Upload', full: 'Full Access (Full Control)' };
+    const shareObj = (_nasState.shares || []).find(s => s.id === shareId);
+    const subjObj = subjectType === 'department'
+        ? (_nasState.departments || []).find(d => d.id === subjectId)
+        : (_nasState.users || []).find(u => u.id === subjectId);
+    const subjLabel = subjObj ? (subjObj.name || subjObj.username) : subjectType;
+    const shareLabel = shareObj ? shareObj.name : 'Folder';
+    try {
+        const r = await fetch('/api/permissions', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ share_id: shareId, subject_type: subjectType, subject_id: subjectId, access_level: level })
+        });
+        const d = await r.json();
+        if (d.success) {
+            await loadNasState();
+            const smbSuffix = d.samba_applied ? ' (/etc/samba/smb.conf auto-synced)' : '';
+            portalPopup('Permission Saved!', `${subjLabel} access to "${shareLabel}" updated to ${levelNames[level] || level}.${smbSuffix}`);
+        } else {
+            portalPopup('Failed to Save Permission', d.message || 'Could not update folder access.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Failed to communicate with server.', true);
+    }
+};
+
+window.openUserModal = function(userId = null) {
+    const modal = document.getElementById('userFormModal');
+    const form = document.getElementById('userModalForm');
+    form.reset();
+    document.getElementById('umUserId').value = userId || '';
+
+    const deptWrap = document.getElementById('umDeptCheckboxes');
+    const user = userId ? _nasState.users.find(u => u.id === userId) : null;
+    const selectedDepts = new Set(user ? (user.department_ids || []) : []);
+
+    if (_nasState.departments.length === 0) {
+        deptWrap.innerHTML = '<span class="text-xs text-slate-500">No departments created yet.</span>';
+    } else {
+        deptWrap.innerHTML = _nasState.departments.map(d => `
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-xs text-slate-200 cursor-pointer">
+                <input type="checkbox" class="um-dept-chk accent-indigo-500" value="${d.id}" ${selectedDepts.has(d.id) ? 'checked' : ''}>
+                <span>${esc(d.name)}</span>
+            </label>`).join('');
+    }
+
+    const unameEl = document.getElementById('umUsername');
+    const pwEl = document.getElementById('umPassword');
+    const activeChk = document.getElementById('umActive');
+    const activeLbl = document.getElementById('umActiveLabel');
+    if (user) {
+        const isRootAdmin = user.username === 'admin';
+        document.getElementById('userModalTitle').textContent = 'Edit User: ' + user.username;
+        unameEl.value = user.username;
+        unameEl.readOnly = true;
+        unameEl.classList.add('opacity-60');
+        pwEl.required = false;
+        pwEl.placeholder = 'Leave blank to keep current password';
+        document.getElementById('umDisplayName').value = user.display_name || '';
+        document.getElementById('umRole').value = user.role || 'user';
+        document.getElementById('umCanDownload').checked = !!user.can_download;
+        document.getElementById('umCanUpload').checked = !!user.can_upload;
+        document.getElementById('umCanEdit').checked = !!user.can_edit_delete;
+        document.getElementById('umCanShareLink').checked = !!user.can_share_link;
+        document.getElementById('umCanUploadLink').checked = !!user.can_upload_link;
+        activeChk.checked = !!user.is_active;
+        activeChk.disabled = isRootAdmin;
+        if (activeLbl) activeLbl.classList.toggle('opacity-50', isRootAdmin);
+        document.getElementById('umMaxLinkHours').value = user.max_link_hours || 0;
+        document.getElementById('umSyncSamba').checked = !!user.sync_samba;
+    } else {
+        document.getElementById('userModalTitle').textContent = 'Add New User';
+        unameEl.readOnly = false;
+        unameEl.classList.remove('opacity-60');
+        pwEl.required = true;
+        pwEl.placeholder = 'Min. 4 characters';
+        document.getElementById('umCanDownload').checked = true;
+        activeChk.checked = true;
+        activeChk.disabled = false;
+        if (activeLbl) activeLbl.classList.remove('opacity-50');
+    }
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+};
+
+window.closeUserModal = function() {
+    const modal = document.getElementById('userFormModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+};
+
+document.getElementById('userModalForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const uid = document.getElementById('umUserId').value;
+    const uname = document.getElementById('umUsername').value.trim();
+    const deptIds = Array.from(document.querySelectorAll('.um-dept-chk:checked')).map(c => parseInt(c.value, 10));
+    const payload = {
+        username: uname,
+        display_name: document.getElementById('umDisplayName').value.trim(),
+        password: document.getElementById('umPassword').value,
+        role: document.getElementById('umRole').value,
+        is_active: document.getElementById('umActive').checked,
+        can_download: document.getElementById('umCanDownload').checked,
+        can_upload: document.getElementById('umCanUpload').checked,
+        can_edit_delete: document.getElementById('umCanEdit').checked,
+        can_share_link: document.getElementById('umCanShareLink').checked,
+        can_upload_link: document.getElementById('umCanUploadLink').checked,
+        max_link_hours: parseInt(document.getElementById('umMaxLinkHours').value || '0', 10),
+        sync_samba: document.getElementById('umSyncSamba').checked,
+        department_ids: deptIds
+    };
+    const url = uid ? `/api/users/${uid}` : '/api/users';
+    const method = uid ? 'PUT' : 'POST';
+    try {
+        const r = await fetch(url, {
+            method, credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const d = await r.json();
+        if (d.success) {
+            closeUserModal();
+            await loadNasState();
+            portalPopup(
+                uid ? 'User Updated!' : 'User Created!',
+                uid ? `Changes for account @${uname} have been saved.` : `Account @${uname} has been created successfully.`
+            );
+        } else {
+            portalPopup('Failed to Save User', d.message || 'Could not save user account.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Failed to communicate with server.', true);
+    }
+});
+
+window.toggleUserActive = async function(id, name, makeActive) {
+    const ok = await portalConfirm(
+        makeActive ? 'Activate User?' : 'Set User Inactive?',
+        makeActive
+            ? `Allow user "@${name}" to log in and access their assigned folders again?`
+            : `Suspend user "@${name}"? Any active session will be signed out immediately.`,
+        makeActive ? 'Yes, Activate' : 'Yes, Set Inactive',
+        makeActive ? 'emerald' : 'amber'
+    );
+    if (!ok) return;
+    try {
+        const r = await fetch(`/api/users/${id}`, {
+            method: 'PUT', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: makeActive })
+        });
+        const d = await r.json();
+        if (d.success) {
+            await loadNasState();
+            portalPopup(
+                makeActive ? 'User Activated!' : 'User Set Inactive!',
+                makeActive ? `Account @${name} is now active and can log in.` : `Account @${name} is now inactive. Any active session has been signed out.`
+            );
+        } else {
+            portalPopup('Action Failed', d.message || 'Could not update user status.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Failed to communicate with server.', true);
+    }
+};
+
+window.removeUser = async function(id, name) {
+    const ok = await portalConfirm(
+        'Delete User Permanently?',
+        `Remove user "@${name}" permanently from the system? This cannot be undone.`,
+        'Yes, Delete',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch(`/api/users/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.success) {
+        await loadNasState();
+        portalPopup('User Deleted', `Account @${name} has been removed.`);
+    } else {
+        portalPopup('Delete Failed', d.message || 'Could not delete user.', true);
+    }
+};
+
+document.getElementById('createDeptForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const deptName = document.getElementById('deptNameInput').value.trim();
+    const r = await fetch('/api/departments', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            name: deptName,
+            description: document.getElementById('deptDescInput').value.trim()
+        })
+    });
+    const d = await r.json();
+    if (d.success) {
+        e.target.reset();
+        closeCreateDeptModal();
+        await loadNasState();
+        portalPopup('Department Created!', `Department "${deptName}" has been added.`);
+    } else {
+        portalPopup('Failed', d.message || 'Could not create department.', true);
+    }
+});
+
+window.removeDept = async function(id, name) {
+    const ok = await portalConfirm(
+        'Delete Department?',
+        `Delete department "${name}"? Users will stay intact but lose folder permissions tied to this department.`,
+        'Yes, Delete',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch(`/api/departments/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.success) {
+        await loadNasState();
+        portalPopup('Department Deleted', `Department "${name}" has been removed.`);
+    } else {
+        portalPopup('Delete Failed', d.message || 'Could not delete department.', true);
+    }
+};
+
+let _nasDiskTargets = [];
+let _nasHostDisks = [];
+
+async function loadShareDiskTargets() {
+    const sel = document.getElementById('shareTargetDiskSelect');
+    const editSel = document.getElementById('editShareDiskSelect');
+    if (!sel && !editSel) return;
+    try {
+        const r = await fetch('/api/nas/disks?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success || !Array.isArray(d.targets)) return;
+        _nasDiskTargets = d.targets;
+        _nasHostDisks = d.disks || [];
+        const optsHtml = d.targets.map(t => `<option value="${esc(t.id)}" class="bg-slate-900">${esc(t.label)}</option>`).join('');
+        if (sel) sel.innerHTML = optsHtml;
+        if (editSel) editSel.innerHTML = optsHtml;
+        syncSharePathWithDisk();
+    } catch (e) {}
+}
+
+function _detectCurrentDiskTargetId(relPath) {
+    const topFolder = String(relPath || '').replace(/^\/+|\/+$/g, '').split('/')[0];
+    if (topFolder) {
+        for (const dk of _nasHostDisks) {
+            if (!dk.is_nas_root && Array.isArray(dk.nas_subfolders) && dk.nas_subfolders.includes(topFolder)) {
+                const match = _nasDiskTargets.find(t => t.disk_mount === dk.mountpoint);
+                if (match) return match.id;
+            }
+        }
+    }
+    return 'root';
+}
+
+window.updateEditShareDiskHint = function() {
+    const sel = document.getElementById('editShareDiskSelect');
+    const hintEl = document.getElementById('editShareDiskHint');
+    const pathVal = (document.getElementById('editSharePath')?.value || '').trim();
+    if (!sel || !hintEl) return;
+    const target = _nasDiskTargets.find(t => t.id === sel.value);
+    const curId = sel.dataset.currentDiskId || 'root';
+    if (target && sel.value !== curId) {
+        const leaf = (pathVal || document.getElementById('editShareName')?.value || 'Folder').replace(/^\/+|\/+$/g, '').split('/')[0];
+        hintEl.classList.remove('hidden');
+        if (target.mode === 'bind') {
+            hintEl.innerHTML = `<i class="bi bi-hdd-stack mr-1 text-sky-300"></i>Saving will safely copy &amp; bind-mount <span class="font-mono">/${esc(leaf)}</span> onto <strong>${esc(target.disk_mount)}</strong> (${esc(target.kind)}).`;
+        } else {
+            hintEl.innerHTML = `<i class="bi bi-hdd-stack mr-1 text-emerald-300"></i>Saving will unmount &amp; copy <span class="font-mono">/${esc(leaf)}</span> back to <strong>NAS Root (${esc(target.kind)})</strong>. Original copy on external disk is kept as backup.`;
+        }
+    } else {
+        hintEl.classList.add('hidden');
+    }
+};
+
+window.syncSharePathWithDisk = function() {
+    const sel = document.getElementById('shareTargetDiskSelect');
+    const nameEl = document.getElementById('shareNameInput');
+    const pathEl = document.getElementById('sharePathInput');
+    const hintEl = document.getElementById('shareDiskHint');
+    if (!sel || !pathEl) return;
+    const target = _nasDiskTargets.find(t => t.id === sel.value);
+    const rawName = (nameEl ? nameEl.value.trim() : '');
+    if (!target) {
+        if (hintEl) hintEl.classList.add('hidden');
+        return;
+    }
+    if (target.mode === 'subfolder') {
+        const cleanLeaf = rawName.replace(/^\/+|\/+$/g, '');
+        pathEl.value = cleanLeaf ? `${target.prefix}/${cleanLeaf}` : `${target.prefix}/`;
+        if (hintEl) {
+            hintEl.classList.remove('hidden');
+            hintEl.innerHTML = `<i class="bi bi-hdd-fill mr-1 text-amber-300"></i>Instant placement on <strong>${esc(target.kind)}</strong> (${esc(target.device)}) inside <span class="font-mono">/${esc(target.prefix)}/</span>. No SSH needed.`;
+        }
+    } else if (target.mode === 'bind') {
+        const cleanLeaf = rawName.replace(/^\/+|\/+$/g, '');
+        if (cleanLeaf) pathEl.value = cleanLeaf;
+        if (hintEl) {
+            hintEl.classList.remove('hidden');
+            hintEl.innerHTML = `<i class="bi bi-terminal mr-1 text-sky-300"></i>Will create share at <span class="font-mono">/${esc(cleanLeaf || 'FolderName')}</span> and provide/apply the bind mount to <strong>${esc(target.disk_mount)}</strong> (${esc(target.kind)}).`;
+        }
+    } else {
+        const cleanLeaf = rawName.replace(/^\/+|\/+$/g, '');
+        if (cleanLeaf && (!pathEl.value || pathEl.value.includes('/'))) {
+            pathEl.value = cleanLeaf;
+        }
+        if (hintEl) hintEl.classList.add('hidden');
+    }
+};
+
+document.getElementById('createShareForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const shareName = document.getElementById('shareNameInput').value.trim();
+    const sharePath = document.getElementById('sharePathInput').value.trim();
+    const selDisk = document.getElementById('shareTargetDiskSelect');
+    const chosenTarget = _nasDiskTargets.find(t => t.id === (selDisk ? selDisk.value : ''));
+
+    const r = await fetch('/api/shares', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            name: shareName,
+            path: sharePath,
+            description: document.getElementById('shareDescInput').value.trim(),
+            enable_web: document.getElementById('shareWebChk').checked,
+            enable_samba: document.getElementById('shareSambaChk').checked,
+            read_only: document.getElementById('shareRoChk').checked,
+            recycle_bin: document.getElementById('shareRecycleChk').checked
+        })
+    });
+    const d = await r.json();
+    if (d.success) {
+        e.target.reset();
+        document.getElementById('shareWebChk').checked = true;
+        document.getElementById('shareSambaChk').checked = true;
+        document.getElementById('shareRecycleChk').checked = true;
+        closeCreateShareModal();
+        await loadNasState();
+        const smbSuffix = d.samba_applied ? ' & auto-synced to /etc/samba/smb.conf!' : '.';
+
+        // If admin picked an external Linux disk target, set up & bind mount with live progress
+        if (chosenTarget && chosenTarget.mode === 'bind') {
+            const folderLeaf = (sharePath || shareName).replace(/^\/+|\/+$/g, '').split('/')[0];
+            runSafeDiskMigration(chosenTarget.disk_mount, folderLeaf, async () => {
+                await loadShareDiskTargets();
+                await loadNasState();
+            }, { isNew: true, direction: 'to_disk' });
+        } else {
+            portalPopup('Shared Folder Created!', `Share "${shareName}" is now registered${smbSuffix}`);
+        }
+    } else {
+        portalPopup('Failed', d.message || 'Could not create shared folder.', true);
+    }
+});
+
+loadShareDiskTargets();
+
+window.removeShare = async function(id, name) {
+    const ok = await portalConfirm(
+        'Remove Share Mapping?',
+        `Remove share "${name}" from portal? Physical files on disk will NOT be deleted.`,
+        'Yes, Remove',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch(`/api/shares/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.success) {
+        await loadNasState();
+        const smbNote = d.samba_applied ? ' & removed from /etc/samba/smb.conf!' : (d.samba_message ? ` (Samba: ${d.samba_message})` : '.');
+        portalPopup('Share Removed', `Share "${name}" removed from portal (disk files preserved)${smbNote}`);
+    } else {
+        portalPopup('Remove Failed', d.message || 'Could not remove share.', true);
+    }
+};
+
+window.openDeptEditModal = function(deptId) {
+    const dept = (_nasState.departments || []).find(d => d.id === deptId);
+    if (!dept) return;
+    document.getElementById('editDeptId').value = dept.id;
+    document.getElementById('editDeptName').value = dept.name || '';
+    document.getElementById('editDeptDesc').value = dept.description || '';
+    const m = document.getElementById('deptEditModal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+};
+
+window.closeDeptEditModal = function() {
+    const m = document.getElementById('deptEditModal');
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+};
+
+document.getElementById('deptEditForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('editDeptId').value;
+    const name = document.getElementById('editDeptName').value.trim();
+    const desc = document.getElementById('editDeptDesc').value.trim();
+    try {
+        const r = await fetch(`/api/departments/${id}`, {
+            method: 'PUT', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, description: desc })
+        });
+        const d = await r.json();
+        if (d.success) {
+            closeDeptEditModal();
+            await loadNasState();
+            portalPopup('Department Updated!', `Department "${name}" has been updated.`);
+        } else {
+            portalPopup('Update Failed', d.message || 'Could not update department.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Failed to communicate with server.', true);
+    }
+});
+
+window.openShareEditModal = async function(shareId) {
+    const sh = (_nasState.shares || []).find(s => s.id === shareId);
+    if (!sh) return;
+    await loadShareDiskTargets();
+    document.getElementById('editShareId').value = sh.id;
+    document.getElementById('editShareName').value = sh.name || '';
+    document.getElementById('editSharePath').value = sh.path || '';
+    document.getElementById('editShareDesc').value = sh.description || '';
+    document.getElementById('editShareWeb').checked = !!sh.enable_web;
+    document.getElementById('editShareSamba').checked = !!sh.enable_samba;
+    document.getElementById('editShareBrowse').checked = sh.browseable !== 0;
+    document.getElementById('editShareRo').checked = !!sh.read_only;
+    document.getElementById('editShareRecycle').checked = !!sh.recycle_bin;
+    const curBadge = document.getElementById('editShareCurrentDiskBadge');
+    if (curBadge) {
+        curBadge.textContent = `Current: ${sh.disk_kind || 'Disk'} · ${sh.disk_mount || '/'}`;
+    }
+    const editDiskSel = document.getElementById('editShareDiskSelect');
+    if (editDiskSel) {
+        if (_nasDiskTargets.length > 0) {
+            editDiskSel.innerHTML = _nasDiskTargets.map(t => `<option value="${esc(t.id)}" class="bg-slate-900">${esc(t.label)}</option>`).join('');
+        }
+        const detectedId = _detectCurrentDiskTargetId(sh.path || '');
+        editDiskSel.dataset.currentDiskId = detectedId;
+        if (Array.from(editDiskSel.options).some(o => o.value === detectedId)) {
+            editDiskSel.value = detectedId;
+        }
+        updateEditShareDiskHint();
+    }
+    const m = document.getElementById('shareEditModal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+};
+
+window.closeShareEditModal = function() {
+    const m = document.getElementById('shareEditModal');
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+};
+
+document.getElementById('shareEditForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('editShareId').value;
+    const name = document.getElementById('editShareName').value.trim();
+    const sharePath = document.getElementById('editSharePath').value.trim();
+    const editDiskSel = document.getElementById('editShareDiskSelect');
+    const prevDiskId = editDiskSel ? (editDiskSel.dataset.currentDiskId || 'root') : 'root';
+    const chosenTarget = (editDiskSel && editDiskSel.value !== prevDiskId)
+        ? _nasDiskTargets.find(t => t.id === editDiskSel.value)
+        : null;
+    try {
+        const r = await fetch(`/api/shares/${id}`, {
+            method: 'PUT', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name,
+                path: sharePath,
+                description: document.getElementById('editShareDesc').value.trim(),
+                enable_web: document.getElementById('editShareWeb').checked,
+                enable_samba: document.getElementById('editShareSamba').checked,
+                browseable: document.getElementById('editShareBrowse').checked,
+                read_only: document.getElementById('editShareRo').checked,
+                recycle_bin: document.getElementById('editShareRecycle').checked
+            })
+        });
+        const d = await r.json();
+        if (d.success) {
+            closeShareEditModal();
+            await loadNasState();
+            const smbSuffix = d.samba_applied ? ' & auto-synced to /etc/samba/smb.conf!' : '.';
+            if (chosenTarget && (chosenTarget.mode === 'bind' || chosenTarget.mode === 'direct')) {
+                const folderLeaf = (sharePath || name).replace(/^\/+|\/+$/g, '').split('/')[0];
+                runSafeDiskMigration(chosenTarget.disk_mount, folderLeaf, async () => {
+                    await loadShareDiskTargets();
+                    await loadNasState();
+                }, { isNew: false, direction: chosenTarget.mode === 'direct' ? 'to_root' : 'to_disk' });
+            } else {
+                portalPopup('Shared Folder Updated!', `Share "${name}" settings have been saved${smbSuffix}`);
+            }
+        } else {
+            portalPopup('Update Failed', d.message || 'Could not update shared folder.', true);
+        }
+    } catch (err) {
+        portalPopup('Network Error', 'Failed to communicate with server.', true);
+    }
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (window.location.hash === '#shares') switchUmTab('shares');
+    else if (window.location.hash === '#matrix') switchUmTab('matrix');
+    else if (window.location.hash === '#departments') switchUmTab('departments');
+    loadNasState();
+});
+</script>
+{% endblock %}

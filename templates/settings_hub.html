@@ -1,0 +1,852 @@
+{% extends "base_portal.html" %}
+{% block title %}Settings & Operations - NoraNAS{% endblock %}
+
+{% block header_crumb %}
+<span class="text-slate-600">/</span>
+<span class="text-xs font-semibold text-sky-300">Settings</span>
+{% endblock %}
+
+{% block content %}
+<div class="portal-surface rounded-2xl p-4 sm:p-6 space-y-5 mb-6">
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div>
+            <h1 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                <i class="bi bi-sliders text-sky-400"></i>
+                <span>System Settings &amp; Operations</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">Configure server security, manage per-share storage quotas, export multi-user audit logs, and download backups.</p>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-white/10 pb-3">
+        <button type="button" id="setTabBtn-general" onclick="switchSetTab('general')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-sky-500/20 text-sky-200 border border-sky-500/35">
+            <i class="bi bi-gear mr-1"></i>Server &amp; Security
+        </button>
+        <button type="button" id="setTabBtn-storage" onclick="switchSetTab('storage')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-hdd-stack mr-1"></i>Storage &amp; Quotas
+        </button>
+        <button type="button" id="setTabBtn-audit" onclick="switchSetTab('audit')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-journal-text mr-1"></i>Activity Log &amp; Export
+        </button>
+        <button type="button" id="setTabBtn-backup" onclick="switchSetTab('backup')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">
+            <i class="bi bi-cloud-download mr-1"></i>Backup &amp; Maintenance
+        </button>
+    </div>
+
+    <!-- TAB 1: SERVER & SECURITY -->
+    <section id="setTab-general">
+        <form method="POST" action="{{ url_for('settings_dashboard') }}" class="space-y-5">
+            <!-- Core Server -->
+            <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3.5">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-2">
+                    <i class="bi bi-hdd-network"></i> Core Server Configuration
+                </h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Host IP</label>
+                        <input type="text" name="host" value="{{ config.host }}" required class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Port</label>
+                        <input type="number" name="port" value="{{ config.port }}" min="1" max="65535" required class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Shared Storage Root Directory</label>
+                    <input type="text" name="directory" value="{{ config.directory }}" required class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    <p class="text-[11px] text-slate-400 mt-1">Absolute path (e.g. <span class="font-mono">/srv/nas</span>) or relative folder. OS root directories are blocked for safety.</p>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Allowed Extensions (comma-separated, leave blank for all)</label>
+                    <textarea name="allowed_extensions" rows="2" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">{{ config.raw_extensions }}</textarea>
+                </div>
+            </div>
+
+            <!-- Security PINs -->
+            <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3.5">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                    <i class="bi bi-shield-lock"></i> Admin Security PINs
+                </h2>
+                <p class="text-[11px] text-slate-400">Stored as PBKDF2-SHA256 hashes. Leave blank to keep existing PINs unchanged.</p>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Login PIN / Password</label>
+                        <input type="password" name="login_pin" value="" autocomplete="new-password" placeholder="Leave blank to keep current" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Upload PIN</label>
+                        <input type="password" name="upload_pin" value="" autocomplete="new-password" placeholder="Leave blank to keep current" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Edit Mode PIN</label>
+                        <input type="password" name="edit_pin" value="" autocomplete="new-password" placeholder="Leave blank to keep current" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Telegram Bot & 2FA -->
+            <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-2">
+                        <i class="bi bi-telegram"></i> Telegram Bot, 2FA &amp; Alerts
+                    </h2>
+                    <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                        <input type="checkbox" name="tg_enabled" value="true" {% if config.tg_enabled %}checked{% endif %} class="accent-sky-500">
+                        <span>Enable Telegram Integration</span>
+                    </label>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Bot Token</label>
+                        <input type="password" name="tg_bot_token" value="" autocomplete="new-password" placeholder="{{ 'Configured (leave blank to keep)' if config.has_tg_token else 'Paste BotFather token' }}" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Chat ID</label>
+                        <input type="text" name="tg_chat_id" value="{{ config.tg_chat_id }}" placeholder="e.g. 123456789" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Public Base URL (for Telegram &amp; Proxy)</label>
+                    <input type="url" name="public_base_url" value="{{ config.public_base_url }}" placeholder="https://files.yourdomain.com" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                </div>
+            </div>
+
+            <!-- Beszel Telemetry -->
+            <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3.5">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-2">
+                    <i class="bi bi-activity"></i> Beszel Server Monitoring (Optional)
+                </h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Beszel Hub URL</label>
+                        <input type="url" name="beszel_url" value="{{ config.beszel_url }}" placeholder="http://127.0.0.1:8090" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Email</label>
+                        <input type="email" name="beszel_email" value="{{ config.beszel_email }}" placeholder="admin@domain.com" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Admin Password</label>
+                        <input type="password" name="beszel_password" value="" autocomplete="new-password" placeholder="{{ 'Configured (leave blank to keep)' if config.has_beszel_password else 'Enter password' }}" class="w-full px-3 py-2 rounded-xl text-xs input-dark">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end">
+                <button type="submit" class="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors flex items-center gap-2">
+                    <i class="bi bi-save2"></i><span>Save Settings</span>
+                </button>
+            </div>
+        </form>
+
+        <!-- Appearance & Wallpaper Picker (Live Apply) -->
+        <div class="mt-5 p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-2">
+                        <i class="bi bi-palette2"></i> Portal Wallpaper &amp; Backdrop
+                    </h2>
+                    <p class="text-[11px] text-slate-300/80 mt-0.5">Choose a low-glare dark NAS backdrop or upload a custom image (JPG, PNG, WEBP, max 10 MB). Applies across Login, Portal, and File Station.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/35 flex items-center gap-1.5 transition-colors">
+                        <i class="bi bi-image"></i><span>Upload Custom</span>
+                        <input type="file" id="wallpaperFileInput" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden" onchange="uploadCustomWallpaper(this)">
+                    </label>
+                    <button type="button" onclick="resetWallpaper()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors">
+                        Reset Default
+                    </button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px]">
+                <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-slate-400 uppercase font-semibold text-[10px] block">Wallpaper Directory</span>
+                        <span id="wallpaperDirPath" class="font-mono text-slate-200 truncate block">--</span>
+                    </div>
+                    <button type="button" onclick="copyTextField('wallpaperDirPath')" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] shrink-0" title="Copy directory path">
+                        <i class="bi bi-clipboard"></i>
+                    </button>
+                </div>
+                <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2 min-w-0">
+                    <div class="min-w-0">
+                        <span class="text-slate-400 uppercase font-semibold text-[10px] block">Active Wallpaper File</span>
+                        <span id="wallpaperActivePath" class="font-mono text-indigo-200 truncate block">--</span>
+                    </div>
+                    <button type="button" onclick="copyTextField('wallpaperActivePath')" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] shrink-0" title="Copy active path">
+                        <i class="bi bi-clipboard"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="wallpaperPresetsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" aria-busy="true">
+                <div class="skeleton-bar h-20 w-full"></div>
+                <div class="skeleton-bar h-20 w-full"></div>
+                <div class="skeleton-bar h-20 w-full"></div>
+                <div class="skeleton-bar h-20 w-full"></div>
+                <div class="skeleton-bar h-20 w-full"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 2: STORAGE & QUOTAS -->
+    <section id="setTab-storage" class="hidden space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 p-4 rounded-xl bg-white/[0.03] border border-white/10">
+            <div class="space-y-1 flex-1 min-w-[220px]">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-slate-200"><i class="bi bi-hdd-fill text-amber-400 mr-1.5"></i>Host Drive Capacity</span>
+                    <span id="stDiskSummary" class="font-mono text-slate-300">Scanning...</span>
+                </div>
+                <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+                    <div id="stDiskBar" class="h-full rounded-full bg-amber-400 transition-all duration-500" style="width:0%;"></div>
+                </div>
+            </div>
+            <button type="button" onclick="loadStorageUsage(true); loadHostDisks();" class="px-3 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 flex items-center gap-1.5 shrink-0">
+                <i class="bi bi-arrow-clockwise"></i><span>Rescan</span>
+            </button>
+        </div>
+
+        <!-- Storage Disk Inspector (Multi-Disk SSD / HDD) -->
+        <div class="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-2">
+                        <i class="bi bi-device-hdd-fill"></i> Storage Disk Inspector (SSD / HDD)
+                    </h2>
+                    <p class="text-[11px] text-slate-300/80 mt-0.5">Detected physical disks &amp; mount points on this server. Place department folders on SSD or HDD using the Bind Mount helper or the Target Disk selector in User Management.</p>
+                </div>
+            </div>
+            <div id="hostDisksGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3" aria-busy="true">
+                <div class="skeleton-bar h-24 w-full"></div>
+                <div class="skeleton-bar h-24 w-full"></div>
+            </div>
+        </div>
+
+        <div id="stSharesContainer" class="space-y-2.5 max-h-[54vh] overflow-y-auto pr-1">
+            <div class="space-y-2 p-2" aria-busy="true">
+                <div class="skeleton-bar h-16 w-full"></div>
+                <div class="skeleton-bar h-16 w-full"></div>
+                <div class="text-center text-[11px] text-slate-300 pt-1">Open this tab or click Rescan to calculate per-share storage usage...</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 3: ACTIVITY LOG & EXPORT -->
+    <section id="setTab-audit" class="hidden space-y-3">
+        <div class="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-white/[0.03] border border-white/10">
+            <div class="relative flex-1 min-w-[180px]">
+                <i class="bi bi-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="setAuditSearch" oninput="debouncedLoadSetAudit()" placeholder="Filter by actor, IP, path, or action..." class="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs input-dark">
+            </div>
+            <select id="setAuditAction" onchange="loadSetAudit()" class="px-2.5 py-1.5 rounded-lg text-xs input-dark">
+                <option value="all" class="bg-slate-900">All Actions</option>
+                <option value="LOGIN" class="bg-slate-900">Login</option>
+                <option value="UPLOAD" class="bg-slate-900">Upload</option>
+                <option value="DELETE" class="bg-slate-900">Delete</option>
+                <option value="LINK" class="bg-slate-900">Links</option>
+                <option value="SAMBA_APPLY" class="bg-slate-900">Samba Apply</option>
+                <option value="USER_CREATE" class="bg-slate-900">User Create</option>
+                <option value="ACL_UPDATE" class="bg-slate-900">ACL Update</option>
+                <option value="BACKUP" class="bg-slate-900">Backup</option>
+            </select>
+            <button type="button" onclick="exportAudit('csv')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/85 hover:bg-emerald-500 text-white flex items-center gap-1">
+                <i class="bi bi-filetype-csv"></i><span>Export CSV</span>
+            </button>
+            <button type="button" onclick="exportAudit('json')" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600/85 hover:bg-sky-500 text-white flex items-center gap-1">
+                <i class="bi bi-filetype-json"></i><span>Export JSON</span>
+            </button>
+            <button type="button" onclick="clearSetAuditLogs()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Clear all logs">
+                <i class="bi bi-trash3"></i>
+            </button>
+        </div>
+        <div id="setAuditTableWrap" class="overflow-auto max-h-[52vh] rounded-xl border border-white/10">
+            <div class="space-y-2 p-4" aria-busy="true">
+                <div class="skeleton-bar h-8 w-full"></div>
+                <div class="skeleton-bar h-8 w-full"></div>
+                <div class="skeleton-bar h-8 w-5/6"></div>
+                <div class="text-center text-[11px] text-slate-300 pt-1">Loading activity logs...</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 4: BACKUP & MAINTENANCE -->
+    <section id="setTab-backup" class="hidden space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Crash-Safe SQLite Backup -->
+            <div class="p-5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-col justify-between gap-4">
+                <div class="space-y-1.5">
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i class="bi bi-file-earmark-zip-fill text-emerald-400"></i>
+                        <span>Full Configuration Backup (.zip)</span>
+                    </h3>
+                    <p class="text-xs text-slate-300 leading-relaxed">
+                        Downloads a crash-safe SQLite snapshot of <span class="font-mono">settings.db</span> (users, departments, shares, ACL matrix, audit logs, and settings) plus active <span class="font-mono">shared_links.json</span> &amp; <span class="font-mono">shared_upload_links.json</span>.
+                    </p>
+                </div>
+                <a href="/api/nas/backup" class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white text-center no-underline transition-colors flex items-center justify-center gap-2">
+                    <i class="bi bi-cloud-arrow-down-fill"></i><span>Download NAS Backup (.zip)</span>
+                </a>
+            </div>
+
+            <!-- Storage Cleanup Maintenance -->
+            <div class="p-5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-col justify-between gap-4">
+                <div class="space-y-2">
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i class="bi bi-tools text-amber-400"></i>
+                        <span>Storage Maintenance</span>
+                    </h3>
+                    <div class="space-y-1.5 text-xs">
+                        <div class="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-white/5">
+                            <span class="text-slate-300">Temp Chunked Uploads (<span class="font-mono">.upload_temp</span>)</span>
+                            <span id="maintTempSize" class="font-mono text-amber-300">--</span>
+                        </div>
+                        <div class="flex items-center justify-between p-2 rounded-lg bg-black/30 border border-white/5">
+                            <span class="text-slate-300">Recycle Bin (<span class="font-mono">.trash</span>)</span>
+                            <span id="maintTrashSize" class="font-mono text-rose-300">--</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="runMaintenance('temp')" class="py-2 px-3 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30 transition-colors">
+                        <i class="bi bi-broom mr-1"></i>Clean Temp
+                    </button>
+                    <button type="button" onclick="runMaintenance('trash_expired')" class="py-2 px-3 rounded-xl text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30 transition-colors">
+                        <i class="bi bi-trash3 mr-1"></i>Purge &gt;30d Trash
+                    </button>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+<!-- Disk Bind-Mount Helper Modal -->
+<div id="diskBindModal" class="portal-modal fixed inset-0 bg-black/70 z-[155] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-xl flex flex-col max-h-[88vh]">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-hdd-rack-fill text-sky-400"></i><span>Mount Folder on Disk</span></h3>
+            <button type="button" onclick="closeDiskBindModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <div class="p-5 space-y-4 overflow-y-auto">
+            <div class="text-xs text-slate-300">
+                Selected Disk: <strong id="bindDiskSummary" class="text-white font-mono"></strong>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+                <div class="flex-1 min-w-[180px]">
+                    <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1" for="bindFolderNameInput">Folder Name (e.g. Finance, HRD)</label>
+                    <input type="text" id="bindFolderNameInput" placeholder="e.g. HRD" class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono" onkeydown="if(event.key==='Enter'){event.preventDefault(); generateBindHelper();}">
+                </div>
+                <button type="button" onclick="generateBindHelper()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition-colors">
+                    Generate Setup
+                </button>
+            </div>
+            <div id="bindHelperResult" class="hidden space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div class="p-2.5 rounded-xl bg-black/30 border border-white/10">
+                        <span class="text-slate-400 block text-[10px] uppercase font-semibold">Physical Disk Path</span>
+                        <span id="bindSourcePath" class="font-mono text-emerald-300 break-all"></span>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-black/30 border border-white/10">
+                        <span class="text-slate-400 block text-[10px] uppercase font-semibold">NAS Portal Path</span>
+                        <span id="bindTargetPath" class="font-mono text-indigo-300 break-all"></span>
+                    </div>
+                </div>
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold uppercase text-slate-400">Ubuntu / Linux Commands (Permanent via /etc/fstab)</span>
+                        <button type="button" onclick="copyBindCommands()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30">
+                            <i class="bi bi-clipboard mr-1"></i>Copy Commands
+                        </button>
+                    </div>
+                    <pre id="bindCommandsPre" class="p-3 rounded-xl bg-black/50 border border-white/10 text-[11px] font-mono text-slate-200 overflow-x-auto whitespace-pre-wrap break-all"></pre>
+                </div>
+                <div id="bindAutoApplyWrap" class="hidden flex justify-end">
+                    <button type="button" onclick="applyBindMountNow()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5">
+                        <i class="bi bi-lightning-charge-fill"></i><span>Apply Bind Mount Now (Root)</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div class="px-5 py-3 border-t border-white/10 flex justify-end">
+            <button type="button" onclick="closeDiskBindModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Share Quota Modal -->
+<div id="quotaEditModal" class="portal-modal fixed inset-0 bg-black/70 z-[150] hidden items-center justify-center p-4 backdrop-blur-sm">
+    <div class="portal-surface rounded-2xl w-full max-w-sm flex flex-col">
+        <div class="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="bi bi-speedometer2 text-amber-400"></i><span>Set Share Quota</span></h3>
+            <button type="button" onclick="closeQuotaModal()" class="text-slate-400 hover:text-white" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <form id="quotaEditForm" class="p-5 space-y-4">
+            <input type="hidden" id="quotaShareId">
+            <div class="text-xs text-slate-300">
+                Share: <strong id="quotaShareName" class="text-white"></strong>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold uppercase text-slate-400 mb-1">Storage Quota (GB, 0 = Unlimited)</label>
+                <input type="number" id="quotaGbInput" min="0" step="0.5" required class="w-full px-3 py-2 rounded-xl text-xs input-dark font-mono">
+                <p class="text-[11px] text-slate-400 mt-1">Uploads into this share are rejected when usage reaches this limit.</p>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" onclick="closeQuotaModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
+                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white">Save Quota</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let _storageLoaded = false;
+let _auditLoaded = false;
+let _auditTimer = null;
+
+window.switchSetTab = function(tab) {
+    ['general', 'storage', 'audit', 'backup'].forEach(t => {
+        const sec = document.getElementById('setTab-' + t);
+        const btn = document.getElementById('setTabBtn-' + t);
+        if (!sec || !btn) return;
+        if (t === tab) {
+            sec.classList.remove('hidden');
+            btn.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-sky-500/20 text-sky-200 border border-sky-500/35';
+        } else {
+            sec.classList.add('hidden');
+            btn.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10';
+        }
+    });
+    if ((tab === 'storage' || tab === 'backup') && !_storageLoaded) {
+        loadStorageUsage(false);
+    }
+    if (tab === 'storage') {
+        loadHostDisks();
+    }
+    if (tab === 'audit' && !_auditLoaded) {
+        loadSetAudit();
+    }
+};
+
+window.loadStorageUsage = async function(forceRefresh = false) {
+    const wrap = document.getElementById('stSharesContainer');
+    if (wrap && forceRefresh) {
+        wrap.innerHTML = '<div class="space-y-2 p-2" aria-busy="true"><div class="skeleton-bar h-16 w-full"></div><div class="skeleton-bar h-16 w-full"></div><div class="text-center text-[11px] text-slate-300 pt-1">Scanning share folders...</div></div>';
+    }
+    try {
+        const r = await fetch(`/api/nas/storage_usage?refresh=${forceRefresh ? '1' : '0'}&t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success) return;
+        _storageLoaded = true;
+
+        const dk = d.disk || {};
+        document.getElementById('stDiskSummary').textContent = `${dk.used_label || '-'} / ${dk.total_label || '-'} (${dk.percent || 0}% used, ${dk.free_label || '-'} free)`;
+        const bar = document.getElementById('stDiskBar');
+        if (bar) {
+            bar.style.width = Math.min(100, Number(dk.percent || 0)) + '%';
+            bar.className = 'h-full rounded-full transition-all duration-500 ' + (dk.percent >= 85 ? 'bg-rose-500' : (dk.percent >= 65 ? 'bg-amber-400' : 'bg-emerald-400'));
+        }
+
+        const m = d.maintenance || {};
+        const mt = document.getElementById('maintTempSize');
+        const mtr = document.getElementById('maintTrashSize');
+        if (mt) mt.textContent = `${m.temp_label || '0 B'} (${m.temp_files || 0} file(s))`;
+        if (mtr) mtr.textContent = `${m.trash_label || '0 B'} (${m.trash_items || 0} item(s))`;
+
+        const shares = d.shares || [];
+        if (wrap) {
+            if (shares.length === 0) {
+                wrap.innerHTML = '<div class="text-center py-8 text-xs text-slate-400">No registered shares found.</div>';
+            } else {
+                wrap.innerHTML = shares.map(s => {
+                    const hasQuota = s.quota_gb > 0;
+                    const barPct = hasQuota ? s.quota_pct : Math.min(100, s.disk_share_pct);
+                    const barCls = s.over_quota ? 'bg-rose-500' : (hasQuota && s.quota_pct >= 80 ? 'bg-amber-400' : 'bg-indigo-400');
+                    const qLabel = hasQuota ? `Quota: ${s.quota_gb} GB (${s.quota_pct}%)` : 'Quota: Unlimited';
+                    return `
+                    <div class="p-3.5 rounded-xl bg-white/[0.03] border ${s.over_quota ? 'border-rose-500/40' : 'border-white/10'} space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <i class="bi bi-folder-fill text-amber-400"></i>
+                                <span class="font-bold text-sm text-white truncate">${esc(s.name)}</span>
+                                <span class="font-mono text-[11px] text-slate-400 truncate">${esc(s.path)}</span>
+                                ${s.over_quota ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">OVER QUOTA</span>' : ''}
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span class="font-mono text-xs text-slate-200">${esc(s.size_label)}${s.partial ? '+' : ''}</span>
+                                <span class="text-[11px] text-slate-400">(${s.file_count} files)</span>
+                                <button type="button" onclick="openQuotaModal(${s.id}, '${esc(s.name)}', ${s.quota_gb || 0})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10">
+                                    <i class="bi bi-speedometer2 mr-1"></i>Quota
+                                </button>
+                            </div>
+                        </div>
+                        <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div class="h-full rounded-full ${barCls}" style="width:${Math.max(2, Math.min(100, barPct))}%;"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                            <span>${qLabel}</span>
+                            <span>${s.disk_share_pct}% of host drive</span>
+                        </div>
+                    </div>`;
+                }).join('');
+            }
+        }
+    } catch (err) {
+        if (wrap) wrap.innerHTML = '<div class="text-center py-8 text-xs text-rose-400">Failed to load storage usage.</div>';
+    }
+};
+
+window.openQuotaModal = function(shareId, name, currentGb) {
+    document.getElementById('quotaShareId').value = shareId;
+    document.getElementById('quotaShareName').textContent = name;
+    document.getElementById('quotaGbInput').value = currentGb || 0;
+    const m = document.getElementById('quotaEditModal');
+    m.classList.remove('hidden');
+    m.classList.add('flex');
+    setTimeout(() => document.getElementById('quotaGbInput').focus(), 40);
+};
+
+window.closeQuotaModal = function() {
+    const m = document.getElementById('quotaEditModal');
+    m.classList.add('hidden');
+    m.classList.remove('flex');
+};
+
+document.getElementById('quotaEditForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('quotaShareId').value;
+    const quota_gb = parseFloat(document.getElementById('quotaGbInput').value || '0');
+    const r = await fetch(`/api/shares/${id}/quota`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quota_gb })
+    });
+    const d = await r.json();
+    if (d.success) {
+        closeQuotaModal();
+        await loadStorageUsage(true);
+        portalPopup('Quota Saved!', d.message || 'Share storage quota updated.');
+    } else {
+        portalPopup('Update Failed', d.message || 'Could not update quota.', true);
+    }
+});
+
+window.debouncedLoadSetAudit = function() {
+    clearTimeout(_auditTimer);
+    _auditTimer = setTimeout(loadSetAudit, 250);
+};
+
+window.loadSetAudit = async function() {
+    const wrap = document.getElementById('setAuditTableWrap');
+    const action = document.getElementById('setAuditAction')?.value || 'all';
+    const q = encodeURIComponent(document.getElementById('setAuditSearch')?.value || '');
+    try {
+        const r = await fetch(`/api/audit_logs?action=${encodeURIComponent(action)}&q=${q}&limit=200&t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success) return;
+        _auditLoaded = true;
+        const logs = d.logs || [];
+        if (logs.length === 0) {
+            wrap.innerHTML = '<div class="p-8 text-center text-xs text-slate-400">No activity log entries match your filter.</div>';
+            return;
+        }
+        wrap.innerHTML = `
+        <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/90 sticky top-0 z-10 text-[11px] uppercase text-slate-400">
+                <tr>
+                    <th class="px-3 py-2">Time</th>
+                    <th class="px-3 py-2">Action</th>
+                    <th class="px-3 py-2">Actor</th>
+                    <th class="px-3 py-2">IP</th>
+                    <th class="px-3 py-2">Target &amp; Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${logs.map(l => {
+                    const stCls = l.status === 'failed' ? 'text-rose-300 bg-rose-500/15 border-rose-500/30' : 'text-teal-300 bg-teal-500/15 border-teal-500/30';
+                    return `<tr class="border-t border-white/5 hover:bg-white/[0.02]">
+                        <td class="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">${esc(l.ts)}</td>
+                        <td class="px-3 py-2 whitespace-nowrap"><span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${stCls}">${esc(l.action)}</span></td>
+                        <td class="px-3 py-2 font-mono text-[11px] text-indigo-300 whitespace-nowrap">${esc(l.actor)}</td>
+                        <td class="px-3 py-2 font-mono text-[11px] text-slate-400 whitespace-nowrap">${esc(l.ip)}</td>
+                        <td class="px-3 py-2 text-slate-200" style="overflow-wrap:anywhere;"><span class="font-mono text-slate-100">${esc(l.target)}</span> <span class="text-slate-400">${esc(l.details)}</span></td>
+                    </tr>`;
+                }).join('')}
+            </tbody>
+        </table>`;
+    } catch (err) {
+        if (wrap) wrap.innerHTML = '<div class="p-8 text-center text-xs text-rose-400">Failed to load activity logs.</div>';
+    }
+};
+
+window.exportAudit = function(fmt) {
+    const action = encodeURIComponent(document.getElementById('setAuditAction')?.value || 'all');
+    const q = encodeURIComponent(document.getElementById('setAuditSearch')?.value || '');
+    window.location.href = `/api/audit_logs/export?format=${fmt}&action=${action}&q=${q}`;
+};
+
+window.clearSetAuditLogs = async function() {
+    const ok = await portalConfirm(
+        'Clear All Activity Logs?',
+        'This permanently deletes recorded audit trail entries from SQLite.',
+        'Yes, Clear Logs',
+        'danger'
+    );
+    if (!ok) return;
+    const r = await fetch('/api/audit_logs/clear', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    if (d.success) {
+        await loadSetAudit();
+        portalPopup('Activity Logs Cleared', d.message || 'Audit trail cleared.');
+    } else {
+        portalPopup('Clear Failed', d.message || 'Could not clear logs (ensure Edit Mode is active or retry).', true);
+    }
+};
+
+window.runMaintenance = async function(target) {
+    const label = target === 'temp' ? 'Clean Temporary Uploads?' : 'Purge Expired Recycle Bin Items?';
+    const desc = target === 'temp'
+        ? 'Remove orphaned chunked upload folders from .upload_temp?'
+        : 'Permanently remove Recycle Bin items older than 30 days?';
+    const ok = await portalConfirm(label, desc, 'Yes, Run Cleanup', 'amber');
+    if (!ok) return;
+    const r = await fetch('/api/nas/maintenance/cleanup', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target })
+    });
+    const d = await r.json();
+    await loadStorageUsage(true);
+    portalPopup(d.success ? 'Maintenance Complete!' : 'Maintenance Failed', d.message || 'Done.', !d.success);
+};
+
+// Appearance & Wallpaper Picker
+function _refreshLiveWallpaperBg(ver) {
+    const bust = ver || Date.now();
+    document.body.style.backgroundImage = `url('/image.jpg?v=${bust}')`;
+}
+
+async function loadWallpaperSettings() {
+    const grid = document.getElementById('wallpaperPresetsGrid');
+    if (!grid) return;
+    try {
+        const r = await fetch('/api/settings/wallpaper?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success) {
+            grid.innerHTML = '<div class="col-span-full text-xs text-rose-300 p-3">Could not load wallpaper presets.</div>';
+            return;
+        }
+        const dirEl = document.getElementById('wallpaperDirPath');
+        const actEl = document.getElementById('wallpaperActivePath');
+        if (dirEl) { dirEl.textContent = d.wallpaper_dir || '--'; dirEl.title = d.wallpaper_dir || ''; }
+        if (actEl) { actEl.textContent = d.active_path || '--'; actEl.title = d.active_path || ''; }
+        const items = [...(d.presets || [])];
+        if (d.has_custom) {
+            items.push({
+                id: 'custom',
+                name: 'Custom Upload',
+                description: 'Your uploaded image',
+                swatch: `url('/image.jpg?v=${esc(d.version)}') center/cover no-repeat`,
+            });
+        }
+        grid.removeAttribute('aria-busy');
+        grid.innerHTML = items.map(p => {
+            const active = d.active_preset === p.id;
+            return `
+            <button type="button" onclick="selectWallpaperPreset('${esc(p.id)}')" class="group text-left rounded-xl overflow-hidden border transition-all ${active ? 'border-indigo-400 ring-2 ring-indigo-400/40' : 'border-white/10 hover:border-white/30'} bg-black/30">
+                <div class="h-12 w-full relative" style="background:${p.swatch};">
+                    ${active ? '<span class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]"><i class="bi bi-check-lg"></i></span>' : ''}
+                </div>
+                <div class="px-2.5 py-1.5">
+                    <div class="text-[11px] font-semibold text-white truncate">${esc(p.name)}</div>
+                    <div class="text-[10px] text-slate-300/75 truncate">${esc(p.description)}</div>
+                </div>
+            </button>`;
+        }).join('');
+    } catch (err) {
+        grid.innerHTML = '<div class="col-span-full text-xs text-rose-300 p-3">Failed to load wallpaper settings.</div>';
+    }
+}
+
+window.copyTextField = function(elId) {
+    const el = document.getElementById(elId);
+    const val = el ? (el.textContent || '').trim() : '';
+    if (!val || val === '--') return;
+    navigator.clipboard.writeText(val).then(() => showPortalToast('Path copied to clipboard.')).catch(() => {});
+};
+
+// Storage Disk Inspector (SSD / HDD)
+let _bindSelectedMount = '';
+
+window.loadHostDisks = async function() {
+    const grid = document.getElementById('hostDisksGrid');
+    if (!grid) return;
+    try {
+        const r = await fetch('/api/nas/disks?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        grid.removeAttribute('aria-busy');
+        if (!d.success || !Array.isArray(d.disks) || d.disks.length === 0) {
+            grid.innerHTML = '<div class="col-span-full text-xs text-slate-400 text-center py-4">No physical disks detected.</div>';
+            return;
+        }
+        const isLinux = d.host_os === 'Linux';
+        grid.innerHTML = d.disks.map(dk => {
+            const pct = Math.max(0, Math.min(100, Number(dk.percent) || 0));
+            const barCls = pct >= 85 ? 'bg-rose-500' : (pct >= 65 ? 'bg-amber-400' : 'bg-emerald-400');
+            const kindCls = (dk.kind || '').includes('SSD')
+                ? 'bg-sky-500/20 text-sky-200 border-sky-400/35'
+                : ((dk.kind === 'HDD') ? 'bg-amber-500/20 text-amber-200 border-amber-400/35' : 'bg-white/10 text-slate-200 border-white/15');
+            const subs = (dk.nas_subfolders || []).length
+                ? `<div class="text-[11px] text-slate-300 truncate">NAS Folders: <span class="font-mono text-indigo-200">${esc(dk.nas_subfolders.join(', '))}</span></div>`
+                : `<div class="text-[11px] text-slate-400">${dk.is_nas_root ? 'Hosts default NAS root directory' : 'No NAS subfolder bind-mounted yet'}</div>`;
+            const btnHtml = isLinux
+                ? `<button type="button" onclick="openDiskBindModal('${esc(dk.mountpoint)}', '${esc(dk.kind)} · ${esc(dk.device)} · ${esc(dk.mountpoint)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 shrink-0"><i class="bi bi-folder-plus mr-1"></i>Mount Folder</button>`
+                : '';
+            return `
+            <div class="p-3.5 rounded-xl bg-black/25 border ${dk.is_nas_root ? 'border-indigo-400/35' : 'border-white/10'} space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${kindCls}">${esc(dk.kind)}</span>
+                            ${dk.is_nas_root ? '<span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 border border-indigo-400/35">NAS Root</span>' : ''}
+                            <span class="font-mono text-xs font-bold text-white truncate">${esc(dk.mountpoint)}</span>
+                        </div>
+                        <div class="text-[11px] font-mono text-slate-400 mt-0.5 truncate">${esc(dk.device)} &middot; ${esc(dk.fstype)}</div>
+                    </div>
+                    ${btnHtml}
+                </div>
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between text-[11px] font-mono text-slate-300">
+                        <span>${dk.used_gb} GB / ${dk.total_gb} GB (${pct}%)</span>
+                        <span class="text-emerald-300">${dk.free_gb} GB free</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div class="h-full rounded-full ${barCls}" style="width:${pct}%;"></div>
+                    </div>
+                </div>
+                ${subs}
+            </div>`;
+        }).join('');
+    } catch (err) {
+        grid.innerHTML = '<div class="col-span-full text-xs text-rose-300 text-center py-4">Failed to inspect host disks.</div>';
+    }
+};
+
+window.openDiskBindModal = function(mountpoint, summary) {
+    _bindSelectedMount = mountpoint;
+    document.getElementById('bindDiskSummary').textContent = summary;
+    document.getElementById('bindFolderNameInput').value = '';
+    document.getElementById('bindHelperResult').classList.add('hidden');
+    const modal = document.getElementById('diskBindModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    setTimeout(() => document.getElementById('bindFolderNameInput')?.focus(), 40);
+};
+
+window.closeDiskBindModal = function() {
+    const modal = document.getElementById('diskBindModal');
+    if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+};
+
+window.generateBindHelper = async function() {
+    const name = (document.getElementById('bindFolderNameInput')?.value || '').trim();
+    if (!name) { showPortalToast('Enter a folder name first.', true); return; }
+    const r = await fetch('/api/nas/disks/bind_helper', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disk_mount: _bindSelectedMount, folder_name: name }),
+    });
+    const d = await r.json();
+    if (!d.success) {
+        portalPopup('Invalid Input', d.message || 'Could not generate bind-mount commands.', true);
+        return;
+    }
+    document.getElementById('bindSourcePath').textContent = d.source_path;
+    document.getElementById('bindTargetPath').textContent = d.target_path;
+    document.getElementById('bindCommandsPre').textContent = d.commands;
+    document.getElementById('bindHelperResult').classList.remove('hidden');
+    const autoWrap = document.getElementById('bindAutoApplyWrap');
+    if (autoWrap) autoWrap.classList.toggle('hidden', !d.can_auto_mount);
+};
+
+window.copyBindCommands = function() {
+    const txt = document.getElementById('bindCommandsPre')?.textContent || '';
+    if (!txt) return;
+    navigator.clipboard.writeText(txt).then(() => showPortalToast('Bind-mount commands copied!')).catch(() => {});
+};
+
+window.applyBindMountNow = async function() {
+    const name = (document.getElementById('bindFolderNameInput')?.value || '').trim();
+    if (!name) return;
+    const r = await fetch('/api/nas/disks/bind_apply', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disk_mount: _bindSelectedMount, folder_name: name }),
+    });
+    const d = await r.json();
+    if (d.success) {
+        closeDiskBindModal();
+        loadHostDisks();
+        loadStorageUsage(true);
+        portalPopup('Disk Mounted!', d.message);
+    } else {
+        portalPopup(d.needs_sudo ? 'Run via SSH (sudo)' : 'Mount Failed', d.message + (d.commands ? '\n\n' + d.commands : ''), !d.needs_sudo);
+    }
+};
+
+window.selectWallpaperPreset = async function(presetId) {
+    const r = await fetch('/api/settings/wallpaper', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: presetId }),
+    });
+    const d = await r.json();
+    if (d.success) {
+        _refreshLiveWallpaperBg(d.version);
+        showPortalToast(d.message || 'Wallpaper updated.');
+        loadWallpaperSettings();
+    } else {
+        portalPopup('Wallpaper Error', d.message || 'Could not apply wallpaper.', true);
+    }
+};
+
+window.uploadCustomWallpaper = async function(input) {
+    if (!input || !input.files || !input.files[0]) return;
+    const fd = new FormData();
+    fd.append('wallpaper', input.files[0]);
+    const r = await fetch('/api/settings/wallpaper', { method: 'POST', credentials: 'same-origin', body: fd });
+    const d = await r.json();
+    input.value = '';
+    if (d.success) {
+        _refreshLiveWallpaperBg(d.version);
+        showPortalToast(d.message || 'Custom wallpaper uploaded.');
+        loadWallpaperSettings();
+    } else {
+        portalPopup('Upload Failed', d.message || 'Could not upload wallpaper.', true);
+    }
+};
+
+window.resetWallpaper = async function() {
+    const r = await fetch('/api/settings/wallpaper', { method: 'DELETE', credentials: 'same-origin' });
+    const d = await r.json();
+    if (d.success) {
+        _refreshLiveWallpaperBg(d.version);
+        showPortalToast('Wallpaper reset to default.');
+        loadWallpaperSettings();
+    } else {
+        portalPopup('Reset Failed', d.message || 'Could not reset wallpaper.', true);
+    }
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadWallpaperSettings();
+    const h = (window.location.hash || '').replace('#', '').toLowerCase();
+    if (['general', 'storage', 'audit', 'backup'].includes(h)) {
+        switchSetTab(h);
+    }
+});
+</script>
+{% endblock %}

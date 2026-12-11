@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}NoraNAS Portal{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <style>
+        body {
+            background: #0b0f17 url('/image.jpg') center/cover no-repeat fixed;
+            min-height: 100vh;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            overflow-x: hidden;
+        }
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: rgba(8, 12, 20, 0.38);
+            pointer-events: none;
+            z-index: 0;
+        }
+        .portal-surface {
+            background: rgba(15, 20, 32, 0.62);
+            backdrop-filter: blur(22px) saturate(165%);
+            -webkit-backdrop-filter: blur(22px) saturate(165%);
+            border: 1px solid rgba(255, 255, 255, 0.13);
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        }
+        .glass-widget {
+            background: rgba(18, 23, 36, 0.44);
+            backdrop-filter: blur(22px) saturate(165%);
+            -webkit-backdrop-filter: blur(22px) saturate(165%);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+        }
+        .glass-widget:hover {
+            transform: translateY(-2px);
+            background: rgba(24, 31, 48, 0.54);
+            border-color: rgba(255, 255, 255, 0.26);
+            box-shadow: 0 24px 48px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        }
+        .portal-card {
+            background: rgba(255, 255, 255, 0.045);
+            border: 1px solid rgba(255, 255, 255, 0.11);
+            transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+        }
+        .portal-card:hover {
+            transform: translateY(-2px);
+            background: rgba(255, 255, 255, 0.08);
+            border-color: rgba(129, 140, 248, 0.48);
+        }
+        .input-dark {
+            background: rgba(0, 0, 0, 0.32);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            color: #f1f5f9;
+        }
+        .input-dark:focus {
+            outline: none;
+            border-color: #6366f1;
+            box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+        }
+        button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+            outline: 2px solid #818cf8;
+            outline-offset: 2px;
+        }
+        .skeleton-bar {
+            background: linear-gradient(90deg, rgba(255,255,255,0.05) 25%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.05) 75%);
+            background-size: 200% 100%;
+            animation: skelShimmer 1.4s ease-in-out infinite;
+            border-radius: 6px;
+        }
+        @keyframes skelShimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .skeleton-bar { animation: none; }
+        }
+    </style>
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="antialiased relative {% block body_class %}{% endblock %}">
+    <div class="relative z-10 min-h-screen flex flex-col max-w-6xl mx-auto px-3 sm:px-5 {% block shell_class %}py-4 sm:py-6{% endblock %}">
+        <!-- Top Navigation Chrome -->
+        <header class="portal-surface rounded-2xl px-3.5 sm:px-5 {% block header_class %}py-3 mb-5{% endblock %} flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+            <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <a href="{{ url_for('nas_portal.portal_home') }}" class="flex items-center gap-2.5 text-white hover:opacity-90 no-underline min-w-0">
+                    <span class="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 flex items-center justify-center shrink-0">
+                        <i class="bi bi-hdd-network-fill text-sm"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <div class="text-sm font-bold tracking-wide truncate">NoraNAS</div>
+                        <div class="text-[11px] text-slate-300/80 truncate hidden sm:block">Self-Hosted NAS &amp; Samba Portal</div>
+                    </div>
+                </a>
+                {% block header_crumb %}{% endblock %}
+            </div>
+
+            {% if request.path != '/portal' %}
+            <!-- Unified Module Quick-Nav (Desktop, sub-pages only) -->
+            <nav aria-label="Primary NAS Modules" class="hidden lg:flex items-center gap-1 bg-black/25 p-1 rounded-xl border border-white/10">
+                <a href="{{ url_for('nas_portal.portal_home') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5 border border-transparent">
+                    <i class="bi bi-grid-1x2-fill text-[11px]"></i><span>Portal</span>
+                </a>
+                <a href="{{ url_for('list_files', req_path='') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/5 border border-transparent">
+                    <i class="bi bi-folder2-open text-[11px] text-amber-300"></i><span>Files</span>
+                </a>
+                {% if is_admin %}
+                <a href="{{ url_for('nas_portal.samba_page') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors flex items-center gap-1.5 {{ 'bg-indigo-500/25 text-white border border-indigo-400/35' if request.path.startswith('/samba') else 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent' }}">
+                    <i class="bi bi-hdd-network text-[11px] text-sky-300"></i><span>Samba</span>
+                </a>
+                <a href="{{ url_for('nas_portal.users_page') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors flex items-center gap-1.5 {{ 'bg-indigo-500/25 text-white border border-indigo-400/35' if request.path.startswith('/users') else 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent' }}">
+                    <i class="bi bi-people-fill text-[11px] text-teal-300"></i><span>Users</span>
+                </a>
+                <a href="{{ url_for('settings_dashboard') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors flex items-center gap-1.5 {{ 'bg-indigo-500/25 text-white border border-indigo-400/35' if request.path.startswith('/settings') else 'text-slate-300 hover:text-white hover:bg-white/5 border border-transparent' }}">
+                    <i class="bi bi-sliders text-[11px] text-indigo-300"></i><span>Settings</span>
+                </a>
+                {% endif %}
+            </nav>
+            {% endif %}
+
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button type="button" onclick="openQuickSwitcher()" class="min-h-[36px] min-w-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/15 flex items-center justify-center gap-1.5 transition-colors" title="Quick Switcher (Ctrl+K)" aria-label="Open Quick Switcher">
+                    <i class="bi bi-search text-indigo-300"></i>
+                    <span class="hidden sm:inline text-slate-300">Jump</span>
+                    <kbd class="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/35 border border-white/10 text-slate-300">Ctrl+K</kbd>
+                </button>
+                <div class="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs">
+                    <i class="bi bi-person-circle text-indigo-300"></i>
+                    <span class="font-semibold text-slate-100">{{ current_user.display_name or current_user.username }}</span>
+                    <span class="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded {{ 'bg-indigo-500/20 text-indigo-200' if is_admin else 'bg-teal-500/20 text-teal-200' }}">
+                        {{ current_user.role }}
+                    </span>
+                </div>
+                <a href="{{ url_for('logout') }}" class="min-h-[36px] min-w-[36px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-300 hover:text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 flex items-center justify-center gap-1.5 transition-colors no-underline" title="Logout" aria-label="Logout">
+                    <i class="bi bi-box-arrow-right"></i>
+                    <span class="hidden sm:inline">Logout</span>
+                </a>
+            </div>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="space-y-2 mb-4">
+              {% for cat, msg in messages %}
+                <div class="px-4 py-2.5 rounded-xl text-xs sm:text-sm border {{ 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200' if cat == 'success' else 'bg-rose-500/15 border-rose-500/30 text-rose-200' }}">
+                  {{ msg }}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        <main class="flex-1 {% block main_class %}{% endblock %}">
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+
+    <div id="portalToast" class="fixed bottom-5 right-5 z-[200] hidden px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl border"></div>
+
+    <!-- Unified Quick Switcher Modal (Ctrl+K) -->
+    <div id="quickSwitcherModal" class="portal-modal fixed inset-0 bg-black/70 z-[215] hidden items-start justify-center pt-[10vh] p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Quick Switcher">
+        <div class="portal-surface rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl border border-white/15">
+            <div class="flex items-center gap-2.5 px-4 py-3 border-b border-white/10 bg-black/25">
+                <i class="bi bi-search text-indigo-300 text-sm"></i>
+                <input type="text" id="quickSwitcherInput" autocomplete="off" placeholder="Jump to module, shared folder, user, or setting..." class="flex-1 bg-transparent border-0 text-sm text-white placeholder-slate-400 focus:outline-none">
+                <button type="button" onclick="closeQuickSwitcher()" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10">Esc</button>
+            </div>
+            <div id="quickSwitcherResults" class="max-h-[58vh] overflow-y-auto p-2.5 space-y-2">
+                <div class="p-3 space-y-2">
+                    <div class="skeleton-bar h-9 w-full"></div>
+                    <div class="skeleton-bar h-9 w-5/6"></div>
+                    <div class="skeleton-bar h-9 w-4/6"></div>
+                </div>
+            </div>
+            <div class="px-4 py-2 border-t border-white/10 bg-black/20 flex items-center justify-between text-[11px] text-slate-300">
+                <span><kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px]">↑↓</kbd> Navigate &middot; <kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px]">Enter</kbd> Open</span>
+                <span><kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px]">Esc</kbd> Close</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Disk Migration Progress Modal -->
+    <div id="diskMigrationModal" class="fixed inset-0 bg-black/75 z-[225] hidden items-center justify-center p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Disk Migration Progress">
+        <div class="portal-surface rounded-2xl w-full max-w-lg p-5 sm:p-6 space-y-4 shadow-2xl border border-white/15">
+            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span id="migIconWrap" class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                        <i id="migIcon" class="bi bi-hdd-stack-fill"></i>
+                    </span>
+                    <div class="min-w-0">
+                        <h4 id="migTitle" class="text-sm font-bold text-white truncate">Migrating Folder to Disk</h4>
+                        <p id="migSubtitle" class="text-[11px] font-mono text-slate-300 truncate"></p>
+                    </div>
+                </div>
+                <span id="migPctBadge" class="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-200 border border-sky-400/30 shrink-0">0%</span>
+            </div>
+
+            <!-- 4-Step Pipeline Pills -->
+            <div class="grid grid-cols-4 gap-1.5 text-[10px] font-semibold text-center">
+                <div id="migStep-scanning" class="py-1.5 px-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">1. Scan</div>
+                <div id="migStep-copying" class="py-1.5 px-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">2. Copy</div>
+                <div id="migStep-cleaning" class="py-1.5 px-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">3. Verify</div>
+                <div id="migStep-mounting" class="py-1.5 px-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">4. Mount</div>
+            </div>
+
+            <!-- Progress Bar & Live Stats -->
+            <div class="space-y-2">
+                <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+                    <div id="migProgressBar" class="h-full rounded-full bg-sky-400 transition-all duration-300" style="width:0%;"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300">
+                    <span id="migCounter">Preparing...</span>
+                    <span id="migBytes">--</span>
+                </div>
+                <div id="migMessage" class="text-xs text-slate-200 leading-relaxed" style="overflow-wrap:anywhere;">Starting migration...</div>
+            </div>
+
+            <!-- Optional SSH Fallback Commands -->
+            <div id="migCommandsWrap" class="hidden space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Safe SSH Migration Commands</span>
+                    <button type="button" onclick="copyMigCommands()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30">
+                        <i class="bi bi-clipboard mr-1"></i>Copy
+                    </button>
+                </div>
+                <pre id="migCommandsPre" class="p-3 rounded-xl bg-black/45 border border-white/10 text-[11px] font-mono text-slate-200 max-h-40 overflow-auto whitespace-pre-wrap break-all"></pre>
+            </div>
+
+            <div class="flex justify-end pt-2 border-t border-white/10">
+                <button type="button" id="migCloseBtn" disabled onclick="closeDiskMigrationModal()" class="px-5 py-2 rounded-xl text-xs font-semibold bg-white/10 text-slate-400 cursor-not-allowed transition-colors">
+                    Running...
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Frosted-Glass Confirm Modal (replaces native browser dialogs) -->
+    <div id="portalConfirmModal" class="fixed inset-0 bg-black/70 z-[220] hidden items-center justify-center p-4 backdrop-blur-sm">
+        <div class="portal-surface rounded-2xl w-full max-w-sm p-6 flex flex-col items-center text-center shadow-2xl border border-white/15 overflow-hidden">
+            <div id="portalConfirmIconWrap" class="w-14 h-14 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35 flex items-center justify-center text-2xl mb-3.5">
+                <i id="portalConfirmIcon" class="bi bi-question-circle-fill"></i>
+            </div>
+            <h4 id="portalConfirmTitle" class="text-base font-bold text-white mb-1 w-full" style="overflow-wrap:anywhere;">Confirm Action</h4>
+            <p id="portalConfirmMessage" class="text-xs sm:text-sm text-slate-300 mb-5 leading-relaxed w-full" style="overflow-wrap:anywhere;word-break:break-word;"></p>
+            <div class="grid grid-cols-2 gap-2.5 w-full">
+                <button type="button" id="portalConfirmCancelBtn" class="py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10 transition-colors">Cancel</button>
+                <button type="button" id="portalConfirmOkBtn" class="py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Frosted-Glass Success / Error Popup Modal -->
+    <div id="portalFeedbackModal" class="fixed inset-0 bg-black/65 z-[230] hidden items-center justify-center p-4 backdrop-blur-sm">
+        <div class="portal-surface rounded-2xl w-full max-w-md max-h-[82vh] p-6 flex flex-col items-center text-center shadow-2xl border border-white/15 overflow-hidden">
+            <div id="portalFeedbackIconWrap" class="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/35 flex items-center justify-center text-xl mb-3 shrink-0">
+                <i id="portalFeedbackIcon" class="bi bi-check-circle-fill"></i>
+            </div>
+            <h4 id="portalFeedbackTitle" class="text-base font-bold text-white mb-1.5 w-full shrink-0" style="overflow-wrap:anywhere;">Success!</h4>
+            <div id="portalFeedbackMessage" class="text-xs sm:text-sm text-slate-300 mb-5 leading-relaxed w-full max-h-[38vh] overflow-y-auto" style="overflow-wrap:anywhere;word-break:break-word;">Changes saved successfully.</div>
+            <button type="button" id="portalFeedbackOkBtn" onclick="closePortalPopup()" class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white transition-colors flex items-center justify-center gap-1.5 shrink-0">
+                <i class="bi bi-check2 text-base"></i><span>OK</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Safe Disk Migration Live Progress Controller
+        let _migPollTimer = null;
+        let _migOnComplete = null;
+
+        window.copyMigCommands = function() {
+            const txt = document.getElementById('migCommandsPre')?.textContent || '';
+            if (txt) navigator.clipboard.writeText(txt).then(() => showPortalToast('Migration commands copied!')).catch(() => {});
+        };
+
+        window.closeDiskMigrationModal = function() {
+            const modal = document.getElementById('diskMigrationModal');
+            if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
+            clearInterval(_migPollTimer);
+            _migPollTimer = null;
+            if (typeof _migOnComplete === 'function') {
+                const cb = _migOnComplete;
+                _migOnComplete = null;
+                cb();
+            }
+        };
+
+        function _setMigSteps(stage, status) {
+            const order = ['scanning', 'copying', 'cleaning', 'mounting'];
+            const idx = stage === 'done' ? 99 : order.indexOf(stage);
+            order.forEach((st, i) => {
+                const el = document.getElementById('migStep-' + st);
+                if (!el) return;
+                if (status === 'done' || i < idx) {
+                    el.className = 'py-1.5 px-1 rounded-lg bg-emerald-500/20 text-emerald-200 border border-emerald-400/35';
+                } else if (i === idx && status === 'running') {
+                    el.className = 'py-1.5 px-1 rounded-lg bg-sky-500/25 text-sky-100 border border-sky-400/50';
+                } else if (i === idx && (status === 'error' || status === 'needs_sudo')) {
+                    el.className = 'py-1.5 px-1 rounded-lg bg-amber-500/20 text-amber-200 border border-amber-400/35';
+                } else {
+                    el.className = 'py-1.5 px-1 rounded-lg bg-white/5 text-slate-400 border border-white/10';
+                }
+            });
+        }
+
+        function _finishMigUI(status, message, commands) {
+            clearInterval(_migPollTimer);
+            _migPollTimer = null;
+            const bar = document.getElementById('migProgressBar');
+            const closeBtn = document.getElementById('migCloseBtn');
+            const cmdWrap = document.getElementById('migCommandsWrap');
+            const cmdPre = document.getElementById('migCommandsPre');
+            const iconWrap = document.getElementById('migIconWrap');
+            const icon = document.getElementById('migIcon');
+            document.getElementById('migMessage').textContent = message || '';
+
+            if (status === 'done') {
+                if (bar) { bar.style.width = '100%'; bar.className = 'h-full rounded-full bg-emerald-400 transition-all duration-300'; }
+                document.getElementById('migPctBadge').textContent = '100%';
+                if (iconWrap) iconWrap.className = 'w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0';
+                if (icon) icon.className = 'bi bi-check-circle-fill';
+                if (closeBtn) {
+                    closeBtn.disabled = false;
+                    closeBtn.className = 'px-5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors';
+                    closeBtn.textContent = 'Done';
+                }
+            } else {
+                if (bar) bar.className = 'h-full rounded-full bg-amber-400 transition-all duration-300';
+                if (iconWrap) iconWrap.className = 'w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0';
+                if (icon) icon.className = 'bi bi-exclamation-triangle-fill';
+                if (commands && cmdWrap && cmdPre) {
+                    cmdPre.textContent = commands;
+                    cmdWrap.classList.remove('hidden');
+                }
+                if (closeBtn) {
+                    closeBtn.disabled = false;
+                    closeBtn.className = 'px-5 py-2 rounded-xl text-xs font-semibold bg-white/15 hover:bg-white/25 text-white transition-colors';
+                    closeBtn.textContent = 'Close';
+                }
+            }
+        }
+
+        window.runSafeDiskMigration = async function(diskMount, folderName, onDone, opts = {}) {
+            const modal = document.getElementById('diskMigrationModal');
+            if (!modal) return;
+            _migOnComplete = onDone || null;
+            const isNew = !!opts.isNew;
+            const direction = opts.direction || 'to_disk';
+            const destLabel = direction === 'to_root' ? 'NAS Root (SSD)' : diskMount;
+            document.getElementById('migTitle').textContent = isNew
+                ? `Setting up /${folderName} on ${destLabel}`
+                : `Moving /${folderName} to ${destLabel}`;
+            document.getElementById('migSubtitle').textContent = direction === 'to_root'
+                ? 'Unmount -> Safe Copy to SSD -> Keep HDD Backup'
+                : (isNew ? `Create Folder -> Bind Mount (${diskMount})` : `Safe Copy -> Verify -> Bind Mount (${diskMount})`);
+            document.getElementById('migPctBadge').textContent = '0%';
+            document.getElementById('migCounter').textContent = 'Starting...';
+            document.getElementById('migBytes').textContent = '--';
+            document.getElementById('migMessage').textContent = isNew ? 'Preparing folder on target disk...' : 'Initializing safe disk migration...';
+            document.getElementById('migCommandsWrap').classList.add('hidden');
+            const bar = document.getElementById('migProgressBar');
+            if (bar) { bar.style.width = '5%'; bar.className = 'h-full rounded-full bg-sky-400 transition-all duration-300'; }
+            const closeBtn = document.getElementById('migCloseBtn');
+            if (closeBtn) {
+                closeBtn.disabled = true;
+                closeBtn.className = 'px-5 py-2 rounded-xl text-xs font-semibold bg-white/10 text-slate-400 cursor-not-allowed';
+                closeBtn.textContent = 'Running...';
+            }
+            _setMigSteps('scanning', 'running');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            try {
+                const r = await fetch('/api/nas/disks/migrate_start', {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ disk_mount: diskMount, folder_name: folderName, direction }),
+                });
+                const d = await r.json();
+                if (!d.success) {
+                    _setMigSteps('scanning', d.needs_sudo ? 'needs_sudo' : 'error');
+                    _finishMigUI(d.needs_sudo ? 'needs_sudo' : 'error', d.message || 'Could not start migration.', d.commands || '');
+                    return;
+                }
+                const jobId = d.job_id;
+                const poll = async () => {
+                    try {
+                        const sr = await fetch(`/api/nas/disks/migrate_status/${encodeURIComponent(jobId)}?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+                        const st = await sr.json();
+                        if (!st.success) return;
+                        const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
+                        document.getElementById('migPctBadge').textContent = pct + '%';
+                        if (bar) bar.style.width = pct + '%';
+                        document.getElementById('migCounter').textContent = st.files_total > 0 ? `${st.files_done} / ${st.files_total} file(s)` : (st.stage || 'working');
+                        document.getElementById('migBytes').textContent = st.bytes_total > 0 ? `${st.bytes_done_label} / ${st.bytes_total_label}` : '';
+                        document.getElementById('migMessage').textContent = st.message || '';
+                        _setMigSteps(st.stage, st.status);
+                        if (st.status === 'done' || st.status === 'error' || st.status === 'needs_sudo') {
+                            _finishMigUI(st.status, st.message, st.commands || '');
+                        }
+                    } catch (e) {}
+                };
+                poll();
+                _migPollTimer = setInterval(poll, 450);
+            } catch (err) {
+                _finishMigUI('error', 'Network error while starting migration.', '');
+            }
+        };
+
+        window.showPortalToast = function(msg, isError = false) {
+            const el = document.getElementById('portalToast');
+            if (!el) return;
+            el.className = 'fixed bottom-5 right-5 z-[200] px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl border ' + (
+                isError
+                    ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+                    : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+            );
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(window._portalToastTimer);
+            window._portalToastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+        };
+
+        window.portalPopup = function(title, message, isError = false) {
+            const modal = document.getElementById('portalFeedbackModal');
+            const iconWrap = document.getElementById('portalFeedbackIconWrap');
+            const icon = document.getElementById('portalFeedbackIcon');
+            const titleEl = document.getElementById('portalFeedbackTitle');
+            const msgEl = document.getElementById('portalFeedbackMessage');
+            const okBtn = document.getElementById('portalFeedbackOkBtn');
+            if (!modal) return;
+            if (isError) {
+                iconWrap.className = 'w-14 h-14 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/35 flex items-center justify-center text-2xl mb-3.5';
+                icon.className = 'bi bi-exclamation-triangle-fill';
+                okBtn.className = 'w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors flex items-center justify-center gap-1.5';
+            } else {
+                iconWrap.className = 'w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/35 flex items-center justify-center text-2xl mb-3.5';
+                icon.className = 'bi bi-check-circle-fill';
+                okBtn.className = 'w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-teal-600 hover:bg-teal-500 text-white transition-colors flex items-center justify-center gap-1.5';
+            }
+            titleEl.textContent = title;
+            const msgStr = String(message || '');
+            msgEl.textContent = msgStr;
+            if (msgStr.length > 160 || msgStr.includes('\n')) {
+                msgEl.className = 'text-[11px] font-mono text-left whitespace-pre-wrap text-slate-200 bg-black/35 border border-white/10 rounded-xl p-3 mb-5 leading-relaxed w-full max-h-[38vh] overflow-y-auto';
+            } else {
+                msgEl.className = 'text-xs sm:text-sm text-slate-300 mb-5 leading-relaxed w-full max-h-[38vh] overflow-y-auto';
+            }
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => okBtn && okBtn.focus(), 40);
+        };
+
+        window.closePortalPopup = function() {
+            const modal = document.getElementById('portalFeedbackModal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        };
+
+        window._portalConfirmResolver = null;
+        window.portalConfirm = function(title, message, confirmLabel = 'Confirm', tone = 'amber') {
+            return new Promise((resolve) => {
+                const modal = document.getElementById('portalConfirmModal');
+                const iconWrap = document.getElementById('portalConfirmIconWrap');
+                const icon = document.getElementById('portalConfirmIcon');
+                const titleEl = document.getElementById('portalConfirmTitle');
+                const msgEl = document.getElementById('portalConfirmMessage');
+                const okBtn = document.getElementById('portalConfirmOkBtn');
+                const cancelBtn = document.getElementById('portalConfirmCancelBtn');
+                if (!modal) { resolve(false); return; }
+
+                const themes = {
+                    danger: {
+                        wrap: 'w-14 h-14 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/35 flex items-center justify-center text-2xl mb-3.5',
+                        icon: 'bi bi-trash3-fill',
+                        btn: 'py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition-colors'
+                    },
+                    emerald: {
+                        wrap: 'w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 flex items-center justify-center text-2xl mb-3.5',
+                        icon: 'bi bi-play-circle-fill',
+                        btn: 'py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors'
+                    },
+                    amber: {
+                        wrap: 'w-14 h-14 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35 flex items-center justify-center text-2xl mb-3.5',
+                        icon: 'bi bi-pause-circle-fill',
+                        btn: 'py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors'
+                    }
+                };
+                const th = themes[tone] || themes.amber;
+                iconWrap.className = th.wrap;
+                icon.className = th.icon;
+                okBtn.className = th.btn;
+                okBtn.textContent = confirmLabel;
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+
+                function finish(val) {
+                    modal.classList.add('hidden');
+                    modal.classList.remove('flex');
+                    window._portalConfirmResolver = null;
+                    okBtn.onclick = null;
+                    cancelBtn.onclick = null;
+                    resolve(val);
+                }
+                window._portalConfirmResolver = finish;
+                okBtn.onclick = () => finish(true);
+                cancelBtn.onclick = () => finish(false);
+
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                setTimeout(() => okBtn.focus(), 40);
+            });
+        };
+
+        // Unified Quick Switcher (Ctrl+K / Cmd+K)
+        let _qsTimer = null;
+        let _qsActiveIdx = 0;
+
+        window.openQuickSwitcher = function() {
+            const modal = document.getElementById('quickSwitcherModal');
+            const input = document.getElementById('quickSwitcherInput');
+            if (!modal || !input) return;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            input.value = '';
+            _qsActiveIdx = 0;
+            setTimeout(() => input.focus(), 30);
+            fetchQuickSwitcher('');
+        };
+
+        window.closeQuickSwitcher = function() {
+            const modal = document.getElementById('quickSwitcherModal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        };
+
+        function _qsEsc(s) {
+            return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function _qsHighlight() {
+            const items = Array.from(document.querySelectorAll('#quickSwitcherResults a.qs-item'));
+            if (!items.length) return;
+            _qsActiveIdx = Math.max(0, Math.min(items.length - 1, _qsActiveIdx));
+            items.forEach((el, idx) => {
+                if (idx === _qsActiveIdx) {
+                    el.classList.add('bg-indigo-500/25', 'border-indigo-400/40', 'text-white');
+                    el.classList.remove('bg-white/[0.03]', 'border-transparent');
+                    el.scrollIntoView({ block: 'nearest' });
+                } else {
+                    el.classList.remove('bg-indigo-500/25', 'border-indigo-400/40', 'text-white');
+                    el.classList.add('bg-white/[0.03]', 'border-transparent');
+                }
+            });
+        }
+
+        async function fetchQuickSwitcher(q) {
+            const box = document.getElementById('quickSwitcherResults');
+            if (!box) return;
+            box.innerHTML = '<div class="p-2 space-y-2" aria-busy="true"><div class="skeleton-bar h-9 w-full"></div><div class="skeleton-bar h-9 w-11/12"></div><div class="skeleton-bar h-9 w-4/5"></div></div>';
+            try {
+                const res = await fetch('/api/portal/quick_search?q=' + encodeURIComponent(q || ''), { cache: 'no-store' });
+                const data = await res.json();
+                if (!data.success) {
+                    box.innerHTML = '<div class="p-5 text-center text-xs text-rose-300">Could not load quick search results. Refresh and try again.</div>';
+                    return;
+                }
+                const groups = [
+                    { title: 'NAS Modules', items: data.modules || [] },
+                    { title: 'Shared Folders', items: data.shares || [] },
+                    { title: 'Users', items: data.users || [] },
+                    { title: 'Departments', items: data.departments || [] },
+                ].filter(g => g.items.length > 0);
+
+                if (!groups.length) {
+                    box.innerHTML = '<div class="p-6 text-center text-xs text-slate-300">No modules, folders, or accounts match "' + _qsEsc(q) + '". Try another keyword.</div>';
+                    return;
+                }
+
+                const toneMap = {
+                    indigo: 'text-indigo-300 bg-indigo-500/15',
+                    amber: 'text-amber-300 bg-amber-500/15',
+                    sky: 'text-sky-300 bg-sky-500/15',
+                    teal: 'text-teal-300 bg-teal-500/15',
+                    emerald: 'text-emerald-300 bg-emerald-500/15',
+                };
+                box.innerHTML = groups.map(g => `
+                    <div>
+                        <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">${_qsEsc(g.title)}</div>
+                        <div class="space-y-1">
+                            ${g.items.map(it => `
+                                <a href="${_qsEsc(it.url)}" class="qs-item flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-transparent bg-white/[0.03] hover:bg-indigo-500/20 text-slate-200 no-underline transition-colors">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <span class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-xs ${toneMap[it.tone] || toneMap.indigo}">
+                                            <i class="bi ${_qsEsc(it.icon || 'bi-arrow-right-short')}"></i>
+                                        </span>
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-semibold text-white truncate">${_qsEsc(it.title)}</div>
+                                            <div class="text-[11px] text-slate-300/80 truncate">${_qsEsc(it.subtitle)}</div>
+                                        </div>
+                                    </div>
+                                    <i class="bi bi-chevron-right text-[11px] text-slate-400 shrink-0"></i>
+                                </a>
+                            `).join('')}
+                        </div>
+                    </div>
+                `).join('');
+                _qsActiveIdx = 0;
+                _qsHighlight();
+            } catch (err) {
+                box.innerHTML = '<div class="p-5 text-center text-xs text-rose-300">Network error while searching. Check server connection.</div>';
+            }
+        }
+
+        const qsInput = document.getElementById('quickSwitcherInput');
+        if (qsInput) {
+            qsInput.addEventListener('input', () => {
+                clearTimeout(_qsTimer);
+                _qsTimer = setTimeout(() => fetchQuickSwitcher(qsInput.value.trim()), 140);
+            });
+            qsInput.addEventListener('keydown', (e) => {
+                const items = Array.from(document.querySelectorAll('#quickSwitcherResults a.qs-item'));
+                if (e.key === 'ArrowDown') { e.preventDefault(); _qsActiveIdx = Math.min(items.length - 1, _qsActiveIdx + 1); _qsHighlight(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); _qsActiveIdx = Math.max(0, _qsActiveIdx - 1); _qsHighlight(); }
+                else if (e.key === 'Enter' && items[_qsActiveIdx]) { e.preventDefault(); window.location.href = items[_qsActiveIdx].getAttribute('href'); }
+            });
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                const qm = document.getElementById('quickSwitcherModal');
+                if (qm && !qm.classList.contains('hidden')) closeQuickSwitcher();
+                else openQuickSwitcher();
+                return;
+            }
+            if (e.key !== 'Escape') return;
+            const fb = document.getElementById('portalFeedbackModal');
+            if (fb && !fb.classList.contains('hidden')) { closePortalPopup(); return; }
+            const cm = document.getElementById('portalConfirmModal');
+            if (cm && !cm.classList.contains('hidden') && window._portalConfirmResolver) {
+                window._portalConfirmResolver(false);
+                return;
+            }
+            const openModals = Array.from(document.querySelectorAll('.portal-modal:not(.hidden)'));
+            if (openModals.length > 0) {
+                const topModal = openModals[openModals.length - 1];
+                topModal.classList.add('hidden');
+                topModal.classList.remove('flex');
+            }
+        });
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>
