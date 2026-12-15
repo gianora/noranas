@@ -57,6 +57,19 @@ from nas_modules.samba_manager import (
 
 nas_portal_bp = Blueprint("nas_portal", __name__)
 
+
+def _is_root_admin_session(user=None):
+    """Return True only when the logged-in user is the built-in root 'admin' account."""
+    u = user if user is not None else get_current_user()
+    return bool(u and str(u.get("username") or "").strip().lower() == "admin")
+
+
+def _visible_users_for_viewer(users, viewer=None):
+    """Hide built-in root 'admin' account from secondary admin accounts."""
+    if _is_root_admin_session(viewer):
+        return list(users or [])
+    return [u for u in (users or []) if str(u.get("username") or "").strip().lower() != "admin"]
+
 _RUNTIME_HOOKS = {
     "get_directory": lambda: os.path.abspath("shared_files"),
     "is_safe_path": lambda base, p: True,
@@ -241,7 +254,7 @@ def portal_home():
         pass
 
     admin = is_admin_user(user)
-    all_users = list_users() if admin else []
+    all_users = _visible_users_for_viewer(list_users(), user) if admin else []
     all_depts = list_departments() if admin else []
     all_shares = list_shares() if admin else get_effective_shares_for_user(user)
     active_links_count = _RUNTIME_HOOKS["get_active_links_count"]() if admin else 0
@@ -787,7 +800,7 @@ def _list_immediate_root_folders():
 def api_samba_state():
     base_dir = os.path.abspath(_RUNTIME_HOOKS["get_directory"]())
     env = get_samba_environment()
-    users = list_users()
+    users = _visible_users_for_viewer(list_users())
     shares = _attach_disk_info_to_shares(list_shares(), base_dir)
     smb_user_set = set(env.get("smb_users") or [])
     primary_ip = (env.get("lan_ips") or ["<SERVER-IP>"])[0]
@@ -915,6 +928,8 @@ def api_samba_sync_user():
     u = get_user_by_username(username)
     if not u:
         return jsonify({"success": False, "message": "User not found in NAS database."}), 404
+    if username == "admin" and not _is_root_admin_session():
+        return jsonify({"success": False, "message": "Only the root admin account can manage the root admin account."}), 403
     res = sync_samba_user(username, password=password if password else None, enabled=enabled)
     if res.get("success"):
         update_user(u["id"], sync_samba=True)
@@ -928,6 +943,8 @@ def api_samba_sync_user():
 def api_samba_remove_user():
     data = request.get_json(silent=True) or {}
     username = str(data.get("username") or "").strip().lower()
+    if username == "admin" and not _is_root_admin_session():
+        return jsonify({"success": False, "message": "Only the root admin account can manage the root admin account."}), 403
     u = get_user_by_username(username)
     res = remove_samba_user(username)
     if res.get("success"):
@@ -1014,7 +1031,7 @@ def api_nas_state():
         pass
     return jsonify({
         "success": True,
-        "users": list_users(),
+        "users": _visible_users_for_viewer(list_users()),
         "departments": list_departments(),
         "shares": _attach_disk_info_to_shares(list_shares(), base_dir),
         "root_folders": root_folders,
@@ -1066,7 +1083,7 @@ def api_department_item(dept_id):
 @admin_required
 def api_users():
     if request.method == "GET":
-        return jsonify({"success": True, "users": list_users()})
+        return jsonify({"success": True, "users": _visible_users_for_viewer(list_users())})
     data = request.get_json(silent=True) or {}
     username = str(data.get("username") or "").strip().lower()
     password = str(data.get("password") or "").strip()
@@ -1108,10 +1125,13 @@ def api_users():
 @nas_portal_bp.route("/api/users/<int:user_id>", methods=["PUT", "DELETE"])
 @admin_required
 def api_user_item(user_id):
+    target_u = get_user_by_id(user_id)
+    if not target_u:
+        return jsonify({"success": False, "message": "User not found."}), 404
+    if target_u["username"].lower() == "admin" and not _is_root_admin_session():
+        return jsonify({"success": False, "message": "Only the root admin account can view or modify the root admin account."}), 403
+
     if request.method == "DELETE":
-        target_u = get_user_by_id(user_id)
-        if not target_u:
-            return jsonify({"success": False, "message": "User not found."}), 404
         if target_u["username"].lower() == "admin":
             return jsonify({"success": False, "message": "Default admin account cannot be deleted."}), 400
         if target_u.get("sync_samba") and platform.system() == "Linux" and shutil.which("smbpasswd"):
@@ -1586,7 +1606,7 @@ def api_portal_quick_search():
     users_out = []
     depts_out = []
     if admin and q:
-        for u in list_users():
+        for u in _visible_users_for_viewer(list_users(), user):
             uname = str(u.get("username") or "")
             dname = str(u.get("display_name") or "")
             if q in uname.lower() or q in dname.lower():

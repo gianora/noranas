@@ -237,9 +237,17 @@
                 </div>
             </div>
 
+            <div id="umProgressNote" class="hidden px-3 py-2 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-[11px] text-indigo-200 flex items-center gap-2">
+                <i class="bi bi-arrow-repeat animate-spin text-indigo-300"></i>
+                <span id="umProgressText">Creating account and syncing Samba permissions...</span>
+            </div>
+
             <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
-                <button type="button" onclick="closeUserModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300">Cancel</button>
-                <button type="submit" class="px-5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white">Save User</button>
+                <button type="button" id="umCancelBtn" onclick="closeUserModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-50">Cancel</button>
+                <button type="submit" id="umSaveBtn" class="px-5 py-2 rounded-xl text-xs font-semibold bg-teal-600 hover:bg-teal-500 text-white disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center gap-1.5">
+                    <i id="umSaveIcon" class="bi bi-check2 hidden"></i>
+                    <span id="umSaveText">Save User</span>
+                </button>
             </div>
         </form>
     </div>
@@ -613,13 +621,21 @@ function buildMatrixTable(subjects, subjectType) {
         const rootTag = isRoot ? ' <span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">All Folders</span>' : '';
         return `<th class="px-3 py-2.5 text-left text-[11px] font-semibold text-slate-200 whitespace-nowrap"><i class="bi bi-folder-fill text-amber-400 mr-1"></i>${esc(s.name)}${rootTag}<div class="text-[10px] font-mono text-slate-400 font-normal">/${esc(s.path)}</div></th>`;
     }).join('');
-    const bodyRows = subjects.map(sub => {
+    const orderedSubjects = subjectType === 'user'
+        ? [...subjects].sort((a, b) => Number(!!b.is_active) - Number(!!a.is_active))
+        : subjects;
+
+    const bodyRows = orderedSubjects.map(sub => {
+        const isSuspended = (subjectType === 'user') && !sub.is_active;
         const label = subjectType === 'department' ? sub.name : `${sub.display_name || sub.username} (@${sub.username})`;
+        const suspendedBadge = isSuspended
+            ? ' <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/35">Suspended</span>'
+            : '';
         const hasAssignedDept = (subjectType === 'user') && ((sub.department_ids || []).length > 0);
         if (hasAssignedDept) {
             const deptList = (sub.departments || []).map(d => esc(d.name)).join(', ');
-            return `<tr class="border-t border-white/5 bg-white/[0.015]">
-                <td class="px-3 py-2.5 text-xs font-semibold text-slate-300 whitespace-nowrap">${esc(label)}</td>
+            return `<tr class="border-t border-white/5 bg-white/[0.015] ${isSuspended ? 'opacity-50' : ''}">
+                <td class="px-3 py-2.5 text-xs font-semibold ${isSuspended ? 'text-slate-400 line-through' : 'text-slate-300'} whitespace-nowrap">${esc(label)}${suspendedBadge}</td>
                 <td colspan="${shares.length}" class="px-3 py-2.5 text-xs text-amber-300/90">
                     <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px]">
                         <i class="bi bi-lock-fill text-amber-400"></i>
@@ -630,12 +646,15 @@ function buildMatrixTable(subjects, subjectType) {
         }
         const cells = shares.map(s => {
             const cur = permLookup[`${s.id}:${sub.id}`] || 'none';
-            const cls = cur === 'full' ? 'border-emerald-500/50 text-emerald-300 bg-emerald-500/10'
-                      : cur === 'read_upload' ? 'border-amber-500/50 text-amber-300 bg-amber-500/10'
-                      : cur === 'read' ? 'border-sky-500/50 text-sky-300 bg-sky-500/10'
-                      : 'border-white/10 text-slate-400 bg-black/40';
+            const cls = isSuspended
+                ? 'border-white/10 text-slate-500 bg-black/30 cursor-not-allowed'
+                : (cur === 'full' ? 'border-emerald-500/50 text-emerald-300 bg-emerald-500/10'
+                  : cur === 'read_upload' ? 'border-amber-500/50 text-amber-300 bg-amber-500/10'
+                  : cur === 'read' ? 'border-sky-500/50 text-sky-300 bg-sky-500/10'
+                  : 'border-white/10 text-slate-400 bg-black/40');
+            const disabledAttr = isSuspended ? 'disabled title="Account suspended — no effective access until re-enabled"' : '';
             return `<td class="px-3 py-2">
-                <select onchange="saveAcl(${s.id}, '${subjectType}', ${sub.id}, this.value, this)" class="px-2.5 py-1.5 rounded-lg text-xs border ${cls} outline-none cursor-pointer">
+                <select ${disabledAttr} onchange="saveAcl(${s.id}, '${subjectType}', ${sub.id}, this.value, this)" class="px-2.5 py-1.5 rounded-lg text-xs border ${cls} outline-none ${isSuspended ? '' : 'cursor-pointer'}">
                     <option value="none" class="bg-slate-900 text-slate-300" ${cur==='none'?'selected':''}>No Access</option>
                     <option value="read" class="bg-slate-900 text-sky-300" ${cur==='read'?'selected':''}>Read Only</option>
                     <option value="read_upload" class="bg-slate-900 text-amber-300" ${cur==='read_upload'?'selected':''}>Read + Upload</option>
@@ -643,7 +662,7 @@ function buildMatrixTable(subjects, subjectType) {
                 </select>
             </td>`;
         }).join('');
-        return `<tr class="border-t border-white/5 hover:bg-white/[0.02]"><td class="px-3 py-2.5 text-xs font-semibold text-slate-100 whitespace-nowrap">${esc(label)}</td>${cells}</tr>`;
+        return `<tr class="border-t border-white/5 ${isSuspended ? 'opacity-50 bg-rose-500/[0.03]' : 'hover:bg-white/[0.02]'}"><td class="px-3 py-2.5 text-xs font-semibold whitespace-nowrap"><span class="${isSuspended ? 'text-slate-400 line-through' : 'text-slate-100'}">${esc(label)}</span>${suspendedBadge}</td>${cells}</tr>`;
     }).join('');
 
     return `<table class="w-full text-left"><thead class="bg-slate-950/90 sticky top-0 z-10 backdrop-blur-md"><tr><th class="px-3 py-2.5 text-[11px] font-bold uppercase text-slate-400">${subjectType}</th>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>`;
@@ -749,11 +768,41 @@ window.closeUserModal = function() {
     modal.classList.remove('flex');
 };
 
+let _umSubmitting = false;
+
+function _setUserModalBusy(busy, isEdit, syncSamba) {
+    _umSubmitting = !!busy;
+    const saveBtn = document.getElementById('umSaveBtn');
+    const cancelBtn = document.getElementById('umCancelBtn');
+    const saveIcon = document.getElementById('umSaveIcon');
+    const saveText = document.getElementById('umSaveText');
+    const progWrap = document.getElementById('umProgressNote');
+    const progText = document.getElementById('umProgressText');
+    if (saveBtn) saveBtn.disabled = _umSubmitting;
+    if (cancelBtn) cancelBtn.disabled = _umSubmitting;
+    if (saveIcon) {
+        saveIcon.className = _umSubmitting ? 'bi bi-arrow-repeat animate-spin' : 'bi bi-check2 hidden';
+    }
+    if (saveText) {
+        saveText.textContent = _umSubmitting ? (isEdit ? 'Saving...' : 'Creating...') : 'Save User';
+    }
+    if (progWrap) {
+        progWrap.classList.toggle('hidden', !_umSubmitting);
+    }
+    if (progText && _umSubmitting) {
+        progText.textContent = isEdit
+            ? (syncSamba ? 'Saving changes and updating Samba...' : 'Saving account changes...')
+            : (syncSamba ? 'Creating account and syncing Samba permissions...' : 'Creating user account...');
+    }
+}
+
 document.getElementById('userModalForm').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (_umSubmitting) return;
     const uid = document.getElementById('umUserId').value;
     const uname = document.getElementById('umUsername').value.trim();
     const deptIds = Array.from(document.querySelectorAll('.um-dept-chk:checked')).map(c => parseInt(c.value, 10));
+    const syncSamba = document.getElementById('umSyncSamba').checked;
     const payload = {
         username: uname,
         display_name: document.getElementById('umDisplayName').value.trim(),
@@ -766,19 +815,20 @@ document.getElementById('userModalForm').addEventListener('submit', async (e) =>
         can_share_link: document.getElementById('umCanShareLink').checked,
         can_upload_link: document.getElementById('umCanUploadLink').checked,
         max_link_hours: parseInt(document.getElementById('umMaxLinkHours').value || '0', 10),
-        sync_samba: document.getElementById('umSyncSamba').checked,
+        sync_samba: syncSamba,
         department_ids: deptIds
     };
     const url = uid ? `/api/users/${uid}` : '/api/users';
     const method = uid ? 'PUT' : 'POST';
+    _setUserModalBusy(true, Boolean(uid), syncSamba);
     try {
         const r = await fetch(url, {
             method, credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await r.json().catch(() => ({ success: false, message: `Server returned HTTP ${r.status}.` }));
+        if (r.ok && d.success) {
             closeUserModal();
             await loadNasState();
             portalPopup(
@@ -790,6 +840,8 @@ document.getElementById('userModalForm').addEventListener('submit', async (e) =>
         }
     } catch (err) {
         portalPopup('Network Error', 'Failed to communicate with server.', true);
+    } finally {
+        _setUserModalBusy(false, Boolean(uid), syncSamba);
     }
 });
 

@@ -9721,12 +9721,15 @@ def api_list_web_sessions():
         cur_sid = _register_web_session(user["id"], user["username"], get_real_client_ip(), request.headers.get("User-Agent", ""))
         session["sid"] = cur_sid
     rows = []
+    is_root_admin = (str(user.get("username") or "").strip().lower() == "admin")
     try:
         with sqlite3.connect(DB_FILE) as conn:
             cur = conn.execute(
                 "SELECT sid, user_id, username, ip, device, created_at, last_seen FROM web_sessions WHERE revoked = 0 ORDER BY last_seen DESC LIMIT 30"
             )
             for r in cur.fetchall():
+                if str(r[2] or "").strip().lower() == "admin" and not is_root_admin:
+                    continue
                 rows.append({
                     "sid": r[0],
                     "user_id": r[1],
@@ -9750,15 +9753,22 @@ def api_revoke_web_session(sid):
     if not _nas_is_admin(user):
         return jsonify({"success": False, "message": "Administrator privileges required."}), 403
     cur_sid = session.get("sid") or ""
+    is_root_admin = (str(user.get("username") or "").strip().lower() == "admin")
     try:
         with sqlite3.connect(DB_FILE) as conn:
             if sid == "others":
-                cur = conn.execute("UPDATE web_sessions SET revoked = 1 WHERE revoked = 0 AND sid != ?", (cur_sid,))
+                if is_root_admin:
+                    cur = conn.execute("UPDATE web_sessions SET revoked = 1 WHERE revoked = 0 AND sid != ?", (cur_sid,))
+                else:
+                    cur = conn.execute("UPDATE web_sessions SET revoked = 1 WHERE revoked = 0 AND sid != ? AND LOWER(username) != 'admin'", (cur_sid,))
                 revoked_count = cur.rowcount
                 conn.commit()
                 log_audit_event("SESSION_REVOKE", target="all_others", details=f"Revoked {revoked_count} other web session(s)")
                 return jsonify({"success": True, "revoked": revoked_count, "message": f"Logged out {revoked_count} other device(s)."})
             else:
+                row = conn.execute("SELECT username FROM web_sessions WHERE sid = ?", (sid,)).fetchone()
+                if row and str(row[0] or "").strip().lower() == "admin" and not is_root_admin:
+                    return jsonify({"success": False, "message": "Only root admin can revoke root admin sessions."}), 403
                 conn.execute("UPDATE web_sessions SET revoked = 1 WHERE sid = ?", (sid,))
                 conn.commit()
                 log_audit_event("SESSION_REVOKE", target=sid[:8], details="Revoked web session")
