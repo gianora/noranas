@@ -1,0 +1,95 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package Linux and Windows archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          STAGE="noranas-${TAG}"
+          mkdir -p "dist" "${STAGE}"
+
+          cp -a app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico image.jpg README.md LICENSE CHANGELOG.md "${STAGE}/"
+          cp -a nas_modules templates static "${STAGE}/"
+          chmod +x "${STAGE}/install.sh"
+
+          tar -czf "dist/noranas-${TAG}-linux.tar.gz" "${STAGE}"
+          zip -qr "dist/noranas-${TAG}-windows.zip" "${STAGE}"
+
+          (cd dist && sha256sum "noranas-${TAG}-linux.tar.gz" "noranas-${TAG}-windows.zip" > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Build release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import os, re
+
+          tag = os.environ["TAG"]
+          ver = tag.lstrip("v")
+          notes = ""
+          if os.path.exists("CHANGELOG.md"):
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  txt = f.read()
+              m = re.search(rf"^##\s+\[{re.escape(ver)}\][^\n]*\n(.*?)(?=^##\s+\[|\Z)", txt, flags=re.M | re.S)
+              if m:
+                  notes = m.group(1).strip()
+
+          header = f"## NoraNAS {tag} (Stable)\n\n"
+          if not notes:
+              notes = "See full commit history and `CHANGELOG.md` for details."
+
+          footer = (
+              "\n\n---\n\n"
+              "### Quick Install (Ubuntu / Debian Linux)\n"
+              "```bash\n"
+              "curl -fsSL https://raw.githubusercontent.com/gianora/noranas/main/install.sh | sudo bash\n"
+              "```\n\n"
+              "### Quick Install (Windows PowerShell)\n"
+              "```powershell\n"
+              "irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex\n"
+              "```\n\n"
+              "### Verification\n"
+              "Verify downloaded archives using `SHA256SUMS.txt`.\n"
+          )
+
+          with open("dist/release_notes.md", "w", encoding="utf-8") as out:
+              out.write(header + notes + footer)
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TITLE="NoraNAS ${TAG} (Stable)"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/release_notes.md --latest
+            gh release upload "${TAG}" dist/noranas-${TAG}-linux.tar.gz dist/noranas-${TAG}-windows.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" \
+              dist/noranas-${TAG}-linux.tar.gz \
+              dist/noranas-${TAG}-windows.zip \
+              dist/SHA256SUMS.txt \
+              --title "${TITLE}" \
+              --notes-file dist/release_notes.md \
+              --latest
+          fi
