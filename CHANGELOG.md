@@ -5,11 +5,9 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 ---
 
 ## [3.1.1] - 2026-12-16
-### Optimasi Pemakaian Memori Linux (~40 MB Idle)
-* **Lazy-Import `Pillow` (`app.py`)**: Memindahkan `from PIL import Image` keluar dari startup utama ke fungsi `create_tray_icon()` (Windows) serta endpoint thumbnail/wallpaper yang membutuhkannya.
-* **Penyesuaian Worker Thread Waitress (`NORANAS_THREADS`)**: Menurunkan default Waitress worker threads dari `16` menjadi `8` (dapat disesuaikan melalui environment variable `NORANAS_THREADS`) dan menjalankan `run_server()` langsung di *main thread* pada Linux headless tanpa wrapper thread tambahan (menurunkan jumlah thread aktif dari `21` ke `12`).
-* **Optimasi Allocator Linux di `install.sh`**: Menambahkan `Environment=MALLOC_ARENA_MAX=2` dan `Environment=NORANAS_THREADS=8` pada unit systemd `noranas.service`, menekan pemakaian memori idle Linux terukur ke ~40 MB (`systemd` cgroup).
-* **Dokumentasi & `.gitignore`**: Memperbarui angka footprint memori terukur di `README.md` dan mengabaikan direktori lokal `web-dashboard/` di `.gitignore`.
+### Optimasi Memori Linux (~40 MB Idle)
+* **Footprint Memori Lebih Ringan (~40 MB Idle)**: Menambahkan konfigurasi `MALLOC_ARENA_MAX=2` pada service systemd Linux (`install.sh`) dan memuat pustaka pemrosesan gambar (*Pillow*) secara *on-demand* hanya saat thumbnail atau wallpaper diproses.
+* **Efisiensi Thread Server (`NORANAS_THREADS`)**: Menyesuaikan jumlah default worker Waitress ke `8` thread (dapat dikonfigurasi via environment variable `NORANAS_THREADS`) serta menjalankan server langsung di *main thread* pada Linux headless (`21` -> `12` thread aktif) tanpa mengurangi performa transfer file maupun Samba.
 
 ---
 
