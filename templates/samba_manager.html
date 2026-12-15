@@ -402,7 +402,7 @@ function renderSambaShares() {
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                     <button type="button" onclick="openSmbShareModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10"><i class="bi bi-pencil mr-1"></i>Edit</button>
-                    <button type="button" onclick="removeSmbShare(${s.id}, '${esc(s.name)}')" class="px-2 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share"><i class="bi bi-trash"></i></button>
+                    ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeSmbShare(${s.id}, '${esc(s.name)}')" class="px-2 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share"><i class="bi bi-trash"></i></button>`}
                 </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
