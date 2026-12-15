@@ -5,11 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}NoraNAS Portal{% endblock %}</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/tailwind.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
     <style>
+        :root {
+            --backdrop-dim: {{ wallpaper_dim_alpha|default('0.38') }};
+        }
         body {
-            background: #0b0f17 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0b0f17 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             min-height: 100vh;
             color: #e2e8f0;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -19,9 +22,10 @@
             content: '';
             position: fixed;
             inset: 0;
-            background: rgba(8, 12, 20, 0.38);
+            background: rgba(8, 12, 20, var(--backdrop-dim));
             pointer-events: none;
             z-index: 0;
+            transition: background-color 0.2s ease;
         }
         .portal-surface {
             background: rgba(15, 20, 32, 0.62);
@@ -125,6 +129,12 @@
             {% endif %}
 
             <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {% if is_admin %}
+                <button type="button" onclick="openActivityDrawer()" class="min-h-[36px] min-w-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/15 flex items-center justify-center gap-1.5 transition-colors" title="Recent Activity" aria-label="Open Recent Activity">
+                    <i class="bi bi-bell-fill text-amber-300"></i>
+                    <span class="hidden md:inline text-slate-300">Activity</span>
+                </button>
+                {% endif %}
                 <button type="button" onclick="openQuickSwitcher()" class="min-h-[36px] min-w-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/15 flex items-center justify-center gap-1.5 transition-colors" title="Quick Switcher (Ctrl+K)" aria-label="Open Quick Switcher">
                     <i class="bi bi-search text-indigo-300"></i>
                     <span class="hidden sm:inline text-slate-300">Jump</span>
@@ -143,6 +153,27 @@
                 </a>
             </div>
         </header>
+
+        <!-- Compact Mobile / Tablet Module Nav Bar (< lg) -->
+        <nav aria-label="Mobile NAS Modules" class="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 mb-3 -mt-1 shrink-0">
+            <a href="{{ url_for('nas_portal.portal_home') }}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium no-underline flex items-center gap-1.5 border transition-colors {{ 'bg-indigo-500/25 text-white border-indigo-400/40' if request.path == '/portal' else 'bg-black/30 text-slate-300 border-white/10 hover:bg-white/10' }}">
+                <i class="bi bi-grid-1x2-fill text-[11px]"></i><span>Portal</span>
+            </a>
+            <a href="{{ url_for('list_files', req_path='') }}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium no-underline flex items-center gap-1.5 border bg-black/30 text-slate-300 border-white/10 hover:bg-white/10 transition-colors">
+                <i class="bi bi-folder2-open text-[11px] text-amber-300"></i><span>Files</span>
+            </a>
+            {% if is_admin %}
+            <a href="{{ url_for('nas_portal.samba_page') }}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium no-underline flex items-center gap-1.5 border transition-colors {{ 'bg-indigo-500/25 text-white border-indigo-400/40' if request.path.startswith('/samba') else 'bg-black/30 text-slate-300 border-white/10 hover:bg-white/10' }}">
+                <i class="bi bi-hdd-network text-[11px] text-sky-300"></i><span>Samba</span>
+            </a>
+            <a href="{{ url_for('nas_portal.users_page') }}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium no-underline flex items-center gap-1.5 border transition-colors {{ 'bg-indigo-500/25 text-white border-indigo-400/40' if request.path.startswith('/users') else 'bg-black/30 text-slate-300 border-white/10 hover:bg-white/10' }}">
+                <i class="bi bi-people-fill text-[11px] text-teal-300"></i><span>Users</span>
+            </a>
+            <a href="{{ url_for('settings_dashboard') }}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium no-underline flex items-center gap-1.5 border transition-colors {{ 'bg-indigo-500/25 text-white border-indigo-400/40' if request.path.startswith('/settings') else 'bg-black/30 text-slate-300 border-white/10 hover:bg-white/10' }}">
+                <i class="bi bi-sliders text-[11px] text-indigo-300"></i><span>Settings</span>
+            </a>
+            {% endif %}
+        </nav>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
           {% if messages %}
@@ -164,6 +195,30 @@
     <div id="portalToast" class="fixed bottom-5 right-5 z-[200] hidden px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl border"></div>
 
     <!-- Unified Quick Switcher Modal (Ctrl+K) -->
+    {% if is_admin %}
+    <!-- Recent Activity Feed Modal -->
+    <div id="activityDrawerModal" class="portal-modal fixed inset-0 bg-black/70 z-[212] hidden items-start justify-end p-3 sm:p-5 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Recent Activity" onclick="if(event.target===this) closeActivityDrawer()">
+        <div class="portal-surface rounded-2xl w-full max-w-md max-h-[86vh] flex flex-col overflow-hidden shadow-2xl border border-white/15">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-black/25">
+                <div class="flex items-center gap-2">
+                    <i class="bi bi-bell-fill text-amber-300 text-sm"></i>
+                    <span class="text-xs font-bold uppercase tracking-wider text-white">Recent Activity</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="loadRecentActivity()" class="px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Refresh">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                    <button type="button" onclick="closeActivityDrawer()" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10">Esc</button>
+                </div>
+            </div>
+            <div id="activityDrawerList" class="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+                <div class="skeleton-bar h-12 w-full"></div>
+                <div class="skeleton-bar h-12 w-full"></div>
+                <div class="skeleton-bar h-12 w-full"></div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
     <div id="quickSwitcherModal" class="portal-modal fixed inset-0 bg-black/70 z-[215] hidden items-start justify-center pt-[10vh] p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Quick Switcher">
         <div class="portal-surface rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl border border-white/15">
             <div class="flex items-center gap-2.5 px-4 py-3 border-b border-white/10 bg-black/25">
@@ -633,6 +688,58 @@
                 else if (e.key === 'Enter' && items[_qsActiveIdx]) { e.preventDefault(); window.location.href = items[_qsActiveIdx].getAttribute('href'); }
             });
         }
+
+        window.openActivityDrawer = function() {
+            const m = document.getElementById('activityDrawerModal');
+            if (!m) return;
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            loadRecentActivity();
+        };
+
+        window.closeActivityDrawer = function() {
+            const m = document.getElementById('activityDrawerModal');
+            if (!m) return;
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        };
+
+        window.loadRecentActivity = async function() {
+            const list = document.getElementById('activityDrawerList');
+            if (!list) return;
+            list.innerHTML = '<div class="skeleton-bar h-12 w-full"></div><div class="skeleton-bar h-12 w-full"></div><div class="skeleton-bar h-12 w-full"></div>';
+            try {
+                const r = await fetch('/api/nas/recent-activity?limit=15&t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+                const d = await r.json();
+                if (!d.success || !Array.isArray(d.events) || d.events.length === 0) {
+                    list.innerHTML = '<div class="text-slate-400 text-center py-6">No recent audit events recorded yet.</div>';
+                    return;
+                }
+                const escHtml = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+                list.innerHTML = d.events.map(ev => {
+                    const act = String(ev.action || '');
+                    const badgeCls = /FAIL|DENY|DELETE|REVOKE/i.test(act)
+                        ? 'bg-rose-500/20 text-rose-200 border-rose-400/30'
+                        : (/LOGIN|UPLOAD|SHARE|WALLPAPER/i.test(act)
+                            ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/30'
+                            : 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30');
+                    return `
+                        <div class="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-1">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${badgeCls}">${escHtml(act)}</span>
+                                <span class="text-[10px] font-mono text-slate-400 shrink-0">${escHtml(ev.ts)}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-200 truncate" title="${escHtml(ev.details || ev.target)}">${escHtml(ev.details || ev.target || '-')}</div>
+                            <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                                <span><i class="bi bi-person mr-1"></i>${escHtml(ev.actor)}</span>
+                                <span>${escHtml(ev.ip)}</span>
+                            </div>
+                        </div>`;
+                }).join('');
+            } catch (err) {
+                list.innerHTML = '<div class="text-rose-300 text-center py-6">Failed to load recent activity.</div>';
+            }
+        };
 
         document.addEventListener('keydown', (e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

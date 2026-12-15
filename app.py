@@ -156,6 +156,18 @@ def init_db_and_migrate():
     ''')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs(id DESC)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action)')
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS web_sessions (
+            sid TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            username TEXT NOT NULL,
+            ip TEXT NOT NULL,
+            device TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            revoked INTEGER DEFAULT 0
+        )
+    ''')
     conn.commit()
     
     cursor = conn.execute("SELECT COUNT(*) FROM settings")
@@ -767,6 +779,91 @@ def send_guest_upload_notification(filename, file_size_bytes, target_folder, rem
     threading.Thread(target=_send, daemon=True).start()
 
 
+def _classify_ip_label(remote_ip):
+    """Return a friendly network label for an IP address."""
+    import ipaddress
+    raw = (remote_ip or "").strip()
+    if not raw:
+        return "Unknown"
+    try:
+        ip_obj = ipaddress.ip_address(raw)
+        if ip_obj.is_loopback:
+            return "Localhost"
+        if ip_obj.version == 4 and ip_obj in ipaddress.ip_network("100.64.0.0/10"):
+            return "Tailscale"
+        if ip_obj.is_private:
+            return "Local LAN"
+        return "Public IPv6" if ip_obj.version == 6 else "Public IPv4"
+    except ValueError:
+        return "External"
+
+
+def _parse_short_ua(ua_str):
+    """Convert raw User-Agent string into a concise 'Browser · OS' label."""
+    ua = (ua_str or "").strip()
+    if not ua or ua == "N/A":
+        return "N/A"
+    # OS detection
+    os_name = "Unknown OS"
+    if "Windows NT 10.0" in ua:
+        os_name = "Windows 10/11"
+    elif "Windows" in ua:
+        os_name = "Windows"
+    elif "Android" in ua:
+        m = re.search(r"Android\s+([\d.]+)", ua)
+        os_name = f"Android {m.group(1)}" if m else "Android"
+    elif "iPhone" in ua or "iPad" in ua:
+        os_name = "iOS"
+    elif "Mac OS X" in ua or "Macintosh" in ua:
+        os_name = "macOS"
+    elif "Linux" in ua:
+        os_name = "Linux"
+    # Browser detection
+    browser = "Browser"
+    for pat, label in (
+        (r"Edg/(\d+)", "Edge"),
+        (r"OPR/(\d+)", "Opera"),
+        (r"Firefox/(\d+)", "Firefox"),
+        (r"Chrome/(\d+)", "Chrome"),
+        (r"Version/(\d+).*Safari", "Safari"),
+    ):
+        m = re.search(pat, ua)
+        if m:
+            browser = f"{label} {m.group(1)}"
+            break
+    if browser == "Browser" and os_name == "Unknown OS":
+        return ua[:80]
+    return f"{browser} · {os_name}"
+
+
+def _register_web_session(user_id, username, remote_ip, user_agent):
+    """Create and persist a trackable web session ID in SQLite for Active Sessions & remote revoke."""
+    sid = secrets.token_urlsafe(18)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    device = _parse_short_ua(user_agent)
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO web_sessions (sid, user_id, username, ip, device, created_at, last_seen, revoked) VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                (sid, int(user_id or 0), str(username or "admin"), str(remote_ip or ""), device, now_str, now_str),
+            )
+            conn.commit()
+    except Exception as e:
+        logging.debug(f"Failed to register web session: {e}")
+    return sid
+
+
+def _revoke_web_session(sid):
+    if not sid:
+        return
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            conn.execute("UPDATE web_sessions SET revoked = 1 WHERE sid = ?", (str(sid),))
+            conn.commit()
+    except Exception:
+        pass
+
+
 def send_login_notification(status, remote_ip, browser_info="N/A"):
     """Sends a Telegram notification regarding login access details"""
     if not tg_enabled or not tg_bot_token or not tg_chat_id:
@@ -776,31 +873,28 @@ def send_login_notification(status, remote_ip, browser_info="N/A"):
         try:
             timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             
-            safe_ip = html.escape(remote_ip)
-            safe_browser = html.escape(browser_info)
+            safe_ip = html.escape(str(remote_ip or "N/A"))
+            ip_label = html.escape(_classify_ip_label(remote_ip))
+            safe_device = html.escape(_parse_short_ua(browser_info))
             icon = "✅" if "SUCCESS" in status else "❌"
             
-            # Focused on browser access location/identity
             message = (
                 f"{icon} <b>Login Activity Alert!</b>\n\n"
                 f"👤 <b>Status:</b> {status}\n"
-                f"🌍 <b>Access IP:</b> {safe_ip}\n"
-                f"📱 <b>Browser/OS:</b> {safe_browser}\n"
-                f"⏰ <b>Access Time:</b> {timestamp}\n"
+                f"🌐 <b>Jaringan:</b> {ip_label}\n"
+                f"📍 <b>Access IP:</b> <code>{safe_ip}</code>\n"
+                f"📱 <b>Perangkat:</b> {safe_device}\n"
+                f"⏰ <b>Waktu:</b> {timestamp}\n"
                 f"⚠️ <i>Security Monitoring Active</i>"
             )
             
-            url = f"https://api.telegram.org/bot{tg_bot_token}/sendMessage"
-            data = urllib.parse.urlencode({
+            res = tg_api_call("sendMessage", {
                 "chat_id": tg_chat_id,
                 "text": message,
                 "parse_mode": "HTML"
-            }).encode("utf-8")
-            
-            req = urllib.request.Request(url, data=data)
-            with urllib.request.urlopen(req, timeout=10) as response:
-                if response.getcode() == 200:
-                    logging.info(f"Login notification ({status}) sent.")
+            }, timeout=10)
+            if res and res.get("ok"):
+                logging.info(f"Login notification ({status}) sent.")
         except Exception as e:
             logging.error(f"Failed to send Login notification: {e}")
 
@@ -1137,12 +1231,12 @@ UPLOAD_REQUEST_TEMPLATE = """
     <title>Upload Request - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body {
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
@@ -1562,11 +1656,11 @@ LINK_PASSWORD_TEMPLATE = """
     <title>Password Required - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <style>
         body {
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
@@ -2015,8 +2109,8 @@ UPLOAD_LINK_EXPIRED_TEMPLATE = """
     <title>Link Invalid - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body {
@@ -2228,8 +2322,8 @@ def public_share(token, subpath=""):
     <title>Link Expired</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
 </head>
 <body class="bg-slate-50 min-h-screen flex items-center justify-center p-6">
     <div class="max-w-md w-full bg-white rounded-3xl shadow-2xl p-8 text-center border border-slate-100">
@@ -2542,30 +2636,12 @@ HTML_TEMPLATE = """
     <title>File Station - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Inter', 'sans-serif'] },
-                    colors: {
-                        primary: '#5865f2',
-                        'primary-light': '#7c85f5',
-                        secondary: '#64748b',
-                        'bg-desktop': '#0d1117',
-                        'window-bg': 'rgba(22,27,34,0.85)',
-                        'border-color': 'rgba(255,255,255,0.08)',
-                    }
-                }
-            }
-        }
-    </script>
     <script>
         // Always dark theme for macOS glass look + instant view mode before first paint (zero List->Grid flash)
         document.documentElement.classList.add('dark');
@@ -2588,7 +2664,7 @@ HTML_TEMPLATE = """
 
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             color: #e6edf3;
             overflow: hidden;
         }
@@ -8130,13 +8206,13 @@ DOWNLOAD_TEMPLATE = """
     <title>Download - {{ filename }}</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             min-height: 100vh;
             display: flex;
             flex-direction: column;
@@ -8302,13 +8378,13 @@ SHARED_FOLDER_TEMPLATE = """
     <title>Shared Folder - {{ folder_name }}</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body { 
             font-family: 'Inter', sans-serif; 
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             color: #e6edf3;
         }
         body::before {
@@ -8455,32 +8531,12 @@ LOGIN_TEMPLATE = """
     <title>Sign In - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Plus Jakarta Sans', 'sans-serif'] },
-                    colors: {
-                        synology: {
-                            blue: '#0066cc',
-                            hover: '#0059b3',
-                            bg: '#1a1b1e',
-                            card: '#2c2c2e',
-                            input: '#3a3a3c',
-                            text: '#f2f2f7',
-                            muted: '#8e8e93',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
     <style>
         body {
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             min-height: 100vh;
             overflow-x: hidden;
             overflow-y: auto;
@@ -9106,6 +9162,7 @@ def login():
                     session["username"] = admin_u["username"]
                     session["user_role"] = admin_u["role"]
                     session["edit_mode_active"] = (admin_u["role"] == "admin")
+                    session["sid"] = _register_web_session(admin_u["id"], admin_u["username"], client_ip, user_agent)
                 log_audit_event("LOGIN", target="NAS Portal", details="Admin Telegram OTP", status="success", actor="admin", ip=client_ip)
                 send_login_notification("SUCCESS✅ (Admin Telegram OTP)", client_ip, user_agent)
                 next_url = request.args.get("next")
@@ -9162,6 +9219,7 @@ def login():
                 session["username"] = authed_user["username"]
                 session["user_role"] = authed_user["role"]
                 session["edit_mode_active"] = (authed_user["role"] == "admin")
+                session["sid"] = _register_web_session(authed_user["id"], authed_user["username"], client_ip, user_agent)
                 log_audit_event("LOGIN", target="NAS Portal", details=f"Account login ({authed_user['role']})", status="success", actor=_nas_actor_label(authed_user), ip=client_ip)
                 send_login_notification(f"SUCCESS✅ ({authed_user['username']})", client_ip, user_agent)
                 next_url = request.args.get("next")
@@ -9251,25 +9309,84 @@ def _get_custom_wallpaper_path():
     return None
 
 
+def _wallpaper_cache_headers(resp):
+    """Cache aggressively when a version query (?v=...) is present so tab switches never flicker or re-render."""
+    if request.args.get("v"):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        resp.headers.pop("Pragma", None)
+        resp.headers.pop("Expires", None)
+    else:
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
+def _new_wallpaper_version():
+    return str(int(time.time() * 1000))
+
+
+@app.context_processor
+def inject_wallpaper_version():
+    try:
+        ver = get_setting("wallpaper_version", "1") or "1"
+    except Exception:
+        ver = "1"
+    try:
+        dim_pct = int(get_setting("wallpaper_dim", "38") or 38)
+        dim_pct = max(0, min(80, dim_pct))
+    except Exception:
+        dim_pct = 38
+    return {
+        "wallpaper_version": ver,
+        "wallpaper_dim": dim_pct,
+        "wallpaper_dim_alpha": f"{dim_pct / 100:.2f}",
+    }
+
+
 @app.route("/image.jpg")
 def serve_wallpaper():
     """Serve active NAS wallpaper (custom upload, built-in dark preset SVG, or default image.jpg)."""
+    has_ver = bool(request.args.get("v"))
     preset = (get_setting("wallpaper_preset", "default") or "default").strip().lower()
     if preset == "custom":
         custom_path = _get_custom_wallpaper_path()
         if custom_path:
-            resp = send_from_directory(os.path.dirname(custom_path), os.path.basename(custom_path))
-            resp.headers["Cache-Control"] = "no-cache, must-revalidate"
-            return resp
+            resp = send_from_directory(
+                os.path.dirname(custom_path),
+                os.path.basename(custom_path),
+                conditional=has_ver,
+                etag=has_ver,
+            )
+            return _wallpaper_cache_headers(resp)
     if preset in _WALLPAPER_SVG_DEFS:
         svg = _build_preset_wallpaper_svg(preset)
-        return Response(svg, mimetype="image/svg+xml", headers={"Cache-Control": "no-cache, must-revalidate"})
+        return _wallpaper_cache_headers(Response(svg, mimetype="image/svg+xml"))
     wallpaper_path = get_resource_path('image.jpg')
     if os.path.exists(wallpaper_path):
-        resp = send_from_directory(os.path.dirname(wallpaper_path), os.path.basename(wallpaper_path))
-        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
-        return resp
-    return Response(_build_preset_wallpaper_svg("obsidian"), mimetype="image/svg+xml", headers={"Cache-Control": "no-cache"})
+        resp = send_from_directory(
+            os.path.dirname(wallpaper_path),
+            os.path.basename(wallpaper_path),
+            conditional=has_ver,
+            etag=has_ver,
+        )
+        return _wallpaper_cache_headers(resp)
+    return _wallpaper_cache_headers(Response(_build_preset_wallpaper_svg("obsidian"), mimetype="image/svg+xml"))
+
+
+@app.route("/api/settings/wallpaper/custom", methods=["GET"])
+@login_required
+def serve_custom_wallpaper_preview():
+    """Always serve the uploaded custom wallpaper file for the Settings preview thumbnail."""
+    custom_path = _get_custom_wallpaper_path()
+    if not custom_path:
+        return Response("No custom wallpaper uploaded.", status=404)
+    has_ver = bool(request.args.get("v"))
+    resp = send_from_directory(
+        os.path.dirname(custom_path),
+        os.path.basename(custom_path),
+        conditional=has_ver,
+        etag=has_ver,
+    )
+    return _wallpaper_cache_headers(resp)
 
 
 @app.route("/api/settings/wallpaper", methods=["GET", "POST", "DELETE"])
@@ -9283,6 +9400,7 @@ def api_settings_wallpaper():
         preset = (get_setting("wallpaper_preset", "default") or "default").strip().lower()
         custom_path = _get_custom_wallpaper_path()
         default_path = os.path.abspath(get_resource_path('image.jpg'))
+        ver = get_setting("wallpaper_version", "1") or "1"
         if preset == "custom" and not custom_path:
             preset = "default"
         if preset == "custom" and custom_path:
@@ -9291,6 +9409,17 @@ def api_settings_wallpaper():
             active_path = f"Built-in SVG Preset ({preset})"
         else:
             active_path = default_path
+        custom_size = 0
+        if custom_path:
+            try:
+                custom_size = os.path.getsize(custom_path)
+            except OSError:
+                custom_size = 0
+        try:
+            dim_pct = int(get_setting("wallpaper_dim", "38") or 38)
+            dim_pct = max(0, min(80, dim_pct))
+        except Exception:
+            dim_pct = 38
         return jsonify({
             "success": True,
             "active_preset": preset,
@@ -9298,8 +9427,12 @@ def api_settings_wallpaper():
             "wallpaper_dir": os.path.abspath(APP_DIR),
             "default_path": default_path,
             "custom_path": os.path.abspath(custom_path) if custom_path else "",
+            "custom_url": f"/api/settings/wallpaper/custom?v={ver}" if custom_path else "",
+            "custom_size": custom_size,
             "active_path": active_path,
-            "version": get_setting("wallpaper_version", "1"),
+            "active_url": f"/image.jpg?v={ver}",
+            "version": ver,
+            "dim": dim_pct,
             "presets": WALLPAPER_PRESETS,
         })
 
@@ -9312,10 +9445,10 @@ def api_settings_wallpaper():
                 pass
         set_setting("wallpaper_custom_file", "")
         set_setting("wallpaper_preset", "default")
-        ver = str(int(time.time()))
+        ver = _new_wallpaper_version()
         set_setting("wallpaper_version", ver)
         log_audit_event("WALLPAPER_RESET", target="default", details="Reset wallpaper to default")
-        return jsonify({"success": True, "active_preset": "default", "has_custom": False, "version": ver, "message": "Wallpaper reset to default."})
+        return jsonify({"success": True, "active_preset": "default", "has_custom": False, "custom_url": "", "active_url": f"/image.jpg?v={ver}", "version": ver, "message": "Wallpaper reset to default."})
 
     # POST: either multipart custom upload or JSON preset switch
     if "wallpaper" in request.files and request.files["wallpaper"].filename:
@@ -9341,38 +9474,60 @@ def api_settings_wallpaper():
                 _im.verify()
         except Exception:
             return jsonify({"success": False, "message": "Uploaded file is not a valid or intact image."}), 400
+        out_name = f"custom_wallpaper{ext}"
+        out_path = os.path.join(APP_DIR, out_name)
+        tmp_path = out_path + ".tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(raw_bytes)
         old_custom = _get_custom_wallpaper_path()
-        if old_custom:
+        os.replace(tmp_path, out_path)
+        if old_custom and os.path.abspath(old_custom) != os.path.abspath(out_path):
             try:
                 os.unlink(old_custom)
             except OSError:
                 pass
-        out_name = f"custom_wallpaper{ext}"
-        out_path = os.path.join(APP_DIR, out_name)
-        with open(out_path, "wb") as f:
-            f.write(raw_bytes)
-        ver = str(int(time.time()))
+        ver = _new_wallpaper_version()
         set_setting("wallpaper_custom_file", out_name)
         set_setting("wallpaper_preset", "custom")
         set_setting("wallpaper_version", ver)
         log_audit_event("WALLPAPER_UPLOAD", target=out_name, details=f"Uploaded custom wallpaper ({len(raw_bytes)} bytes)")
-        return jsonify({"success": True, "active_preset": "custom", "has_custom": True, "version": ver, "message": "Custom wallpaper applied."})
+        return jsonify({
+            "success": True,
+            "active_preset": "custom",
+            "has_custom": True,
+            "custom_url": f"/api/settings/wallpaper/custom?v={ver}",
+            "custom_size": len(raw_bytes),
+            "active_url": f"/image.jpg?v={ver}",
+            "version": ver,
+            "message": "Custom wallpaper applied.",
+        })
 
     data = request.get_json(silent=True) or {}
+    if "dim" in data and not data.get("preset"):
+        try:
+            dim_val = max(0, min(80, int(data.get("dim"))))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "Invalid dimming value (0-80)."}), 400
+        set_setting("wallpaper_dim", str(dim_val))
+        log_audit_event("WALLPAPER_DIM", target=f"{dim_val}%", details=f"Updated backdrop dimming to {dim_val}%")
+        return jsonify({"success": True, "dim": dim_val, "message": f"Backdrop dimming set to {dim_val}%."})
     preset = str(data.get("preset") or "").strip().lower()
     valid_ids = {p["id"] for p in WALLPAPER_PRESETS}
     if preset == "custom" and _get_custom_wallpaper_path():
         pass
     elif preset not in valid_ids:
         return jsonify({"success": False, "message": "Invalid wallpaper preset."}), 400
-    ver = str(int(time.time()))
+    ver = _new_wallpaper_version()
     set_setting("wallpaper_preset", preset)
     set_setting("wallpaper_version", ver)
     log_audit_event("WALLPAPER_CHANGE", target=preset, details=f"Switched wallpaper preset to {preset}")
+    custom_path = _get_custom_wallpaper_path()
     return jsonify({
         "success": True,
         "active_preset": preset,
-        "has_custom": bool(_get_custom_wallpaper_path()),
+        "has_custom": bool(custom_path),
+        "custom_url": f"/api/settings/wallpaper/custom?v={ver}" if custom_path else "",
+        "active_url": f"/image.jpg?v={ver}",
         "version": ver,
         "message": f"Wallpaper updated to '{preset}'.",
     })
@@ -9554,9 +9709,68 @@ def api_thumbnail():
         resp.headers["Cache-Control"] = "private, max-age=3600"
         return resp
 
+@app.route("/api/settings/sessions", methods=["GET"])
+@login_required
+def api_list_web_sessions():
+    user = _nas_get_current_user()
+    if not _nas_is_admin(user):
+        return jsonify({"success": False, "message": "Administrator privileges required."}), 403
+    cur_sid = session.get("sid") or ""
+    # Auto-register current legacy session if it predated web_sessions tracking
+    if not cur_sid and user:
+        cur_sid = _register_web_session(user["id"], user["username"], get_real_client_ip(), request.headers.get("User-Agent", ""))
+        session["sid"] = cur_sid
+    rows = []
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            cur = conn.execute(
+                "SELECT sid, user_id, username, ip, device, created_at, last_seen FROM web_sessions WHERE revoked = 0 ORDER BY last_seen DESC LIMIT 30"
+            )
+            for r in cur.fetchall():
+                rows.append({
+                    "sid": r[0],
+                    "user_id": r[1],
+                    "username": r[2],
+                    "ip": r[3],
+                    "network_label": _classify_ip_label(r[3]),
+                    "device": r[4] or "Unknown",
+                    "created_at": r[5],
+                    "last_seen": r[6],
+                    "is_current": (r[0] == cur_sid),
+                })
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e), "sessions": []}), 500
+    return jsonify({"success": True, "sessions": rows})
+
+
+@app.route("/api/settings/sessions/<sid>", methods=["DELETE"])
+@login_required
+def api_revoke_web_session(sid):
+    user = _nas_get_current_user()
+    if not _nas_is_admin(user):
+        return jsonify({"success": False, "message": "Administrator privileges required."}), 403
+    cur_sid = session.get("sid") or ""
+    try:
+        with sqlite3.connect(DB_FILE) as conn:
+            if sid == "others":
+                cur = conn.execute("UPDATE web_sessions SET revoked = 1 WHERE revoked = 0 AND sid != ?", (cur_sid,))
+                revoked_count = cur.rowcount
+                conn.commit()
+                log_audit_event("SESSION_REVOKE", target="all_others", details=f"Revoked {revoked_count} other web session(s)")
+                return jsonify({"success": True, "revoked": revoked_count, "message": f"Logged out {revoked_count} other device(s)."})
+            else:
+                conn.execute("UPDATE web_sessions SET revoked = 1 WHERE sid = ?", (sid,))
+                conn.commit()
+                log_audit_event("SESSION_REVOKE", target=sid[:8], details="Revoked web session")
+                return jsonify({"success": True, "revoked": 1, "message": "Session revoked."})
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
 @app.route("/logout")
 def logout():
     if session.get("logged_in"):
+        _revoke_web_session(session.get("sid"))
         log_audit_event("LOGOUT", target="Web Dashboard", details="Session ended", actor=_nas_actor_label())
     session.clear()
     return redirect(url_for("login"))
@@ -10672,12 +10886,12 @@ SETTINGS_HTML = """
     <title>Settings - NoraNAS</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%235865f2'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
     <style>
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: #0d1117 url('/image.jpg') center/cover no-repeat fixed;
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
             color: #e6edf3;
         }
         body::before {
@@ -11595,6 +11809,7 @@ _tg_bot_lock = threading.Lock()
 _tg_folder_cache = {}
 _tg_selected_folder = {}
 _tg_browse_state = {}
+_tg_last_msg_id = {}
 _beszel_token_cache = {"token": "", "url": ""}
 
 
@@ -11641,7 +11856,29 @@ def tg_api_call(method, payload=None, timeout=15):
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            parsed = json.loads(resp.read().decode("utf-8"))
+            if (
+                method in ("sendMessage", "sendPhoto", "sendDocument")
+                and isinstance(parsed, dict)
+                and parsed.get("ok")
+            ):
+                res_obj = parsed.get("result") or {}
+                r_chat_id = (res_obj.get("chat") or {}).get("id")
+                r_msg_id = res_obj.get("message_id")
+                if r_chat_id is not None and r_msg_id is not None:
+                    prev = _tg_last_msg_id.get(str(r_chat_id), 0)
+                    if not prev:
+                        try:
+                            prev = int(get_setting(f"tg_last_msg_id_{r_chat_id}", "0") or 0)
+                        except Exception:
+                            prev = 0
+                    if int(r_msg_id) > int(prev):
+                        _tg_last_msg_id[str(r_chat_id)] = int(r_msg_id)
+                        try:
+                            set_setting(f"tg_last_msg_id_{r_chat_id}", str(int(r_msg_id)))
+                        except Exception:
+                            pass
+            return parsed
     except urllib.error.HTTPError as e:
         try:
             err_body = e.read().decode("utf-8", errors="replace")
@@ -12354,13 +12591,26 @@ def process_telegram_update(update, api_caller=None):
         call("answerCallbackQuery", {"callback_query_id": cb_id})
 
         def _edit_or_send(new_text, new_markup):
-            if msg.get("photo"):
+            last_id = _tg_last_msg_id.get(str(chat_id), 0)
+            if not last_id:
+                try:
+                    last_id = int(get_setting(f"tg_last_msg_id_{chat_id}", "0") or 0)
+                    if last_id:
+                        _tg_last_msg_id[str(chat_id)] = last_id
+                except Exception:
+                    last_id = 0
+            msg_date = msg.get("date") or 0
+            is_old_untracked = bool(not last_id and msg_date and (time.time() - float(msg_date) > 300))
+            is_stale = bool((msg_id and last_id and int(msg_id) < int(last_id)) or is_old_untracked)
+            if msg.get("photo") or is_stale:
                 call("sendMessage", {
                     "chat_id": chat_id,
                     "text": new_text,
                     "parse_mode": "HTML",
                     "reply_markup": new_markup
                 })
+                if is_stale and not msg.get("photo") and msg_id:
+                    call("deleteMessage", {"chat_id": chat_id, "message_id": msg_id})
                 return
             res = call("editMessageText", {
                 "chat_id": chat_id,
@@ -12600,7 +12850,140 @@ def start_telegram_bot_poller():
                 logging.error(f"Telegram poller loop error: {loop_err}")
                 time.sleep(5)
 
+    def _health_alert_loop():
+        """Proactively alert Telegram on power/battery loss, high CPU temp (>80C), or disk >= 85%."""
+        ac_path = "/sys/class/power_supply/ADP1/online"
+        bat_cap_path = "/sys/class/power_supply/BAT0/capacity"
+        bat_status_path = "/sys/class/power_supply/BAT0/status"
+        last_ac_state = None
+        low_bat_alerted = False
+        last_temp_alert = 0.0
+        last_disk_alert = {}
+
+        def _read_text(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    return f.read().strip()
+            except Exception:
+                return None
+
+        while True:
+            try:
+                time.sleep(60)
+                if not tg_enabled or not tg_bot_token or not tg_chat_id:
+                    continue
+                now_ts = time.time()
+                ts_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+                # 1. Power / Battery (Laptop Server Guard)
+                ac_online = _read_text(ac_path)
+                bat_cap_raw = _read_text(bat_cap_path)
+                bat_status = _read_text(bat_status_path) or "Unknown"
+                bat_cap = int(bat_cap_raw) if (bat_cap_raw and bat_cap_raw.isdigit()) else None
+
+                if ac_online is not None:
+                    if last_ac_state is not None and ac_online != last_ac_state:
+                        if ac_online == "0":
+                            cap_txt = f"{bat_cap}%" if bat_cap is not None else "N/A"
+                            tg_api_call("sendMessage", {
+                                "chat_id": tg_chat_id,
+                                "text": (
+                                    f"⚡ <b>Listrik / Charger Terputus!</b>\n\n"
+                                    f"Server sekarang berjalan memakai baterai.\n"
+                                    f"🔋 Baterai: <b>{cap_txt}</b> ({html.escape(bat_status)})\n"
+                                    f"⏰ Waktu: {ts_str}\n"
+                                    f"<i>Auto-shutdown aktif di ≤10%.</i>"
+                                ),
+                                "parse_mode": "HTML"
+                            })
+                        elif ac_online == "1":
+                            cap_txt = f"{bat_cap}%" if bat_cap is not None else "N/A"
+                            low_bat_alerted = False
+                            tg_api_call("sendMessage", {
+                                "chat_id": tg_chat_id,
+                                "text": (
+                                    f"🔌 <b>Listrik / Charger Kembali Menyala</b>\n\n"
+                                    f"🔋 Baterai: <b>{cap_txt}</b> ({html.escape(bat_status)})\n"
+                                    f"⏰ Waktu: {ts_str}"
+                                ),
+                                "parse_mode": "HTML"
+                            })
+                    last_ac_state = ac_online
+
+                    if ac_online == "0" and bat_cap is not None and bat_cap <= 20 and not low_bat_alerted:
+                        low_bat_alerted = True
+                        tg_api_call("sendMessage", {
+                            "chat_id": tg_chat_id,
+                            "text": (
+                                f"🪫 <b>PERINGATAN BATERAI RENDAH ({bat_cap}%)</b>\n\n"
+                                f"Charger masih offline! Battery Guard akan melakukan auto-shutdown aman saat baterai menyentuh <b>≤10%</b>.\n"
+                                f"⏰ Waktu: {ts_str}"
+                            ),
+                            "parse_mode": "HTML"
+                        })
+
+                # 2. High CPU Temperature (>= 80°C, cooldown 30 min)
+                if hasattr(psutil, "sensors_temperatures") and (now_ts - last_temp_alert > 1800):
+                    temps = psutil.sensors_temperatures() or {}
+                    max_temp = 0.0
+                    sensor_name = ""
+                    for chip, entries in temps.items():
+                        for entry in entries:
+                            if entry.current and entry.current > max_temp:
+                                max_temp = float(entry.current)
+                                sensor_name = f"{chip}/{entry.label or 'temp'}"
+                    if max_temp >= 80.0:
+                        last_temp_alert = now_ts
+                        tg_api_call("sendMessage", {
+                            "chat_id": tg_chat_id,
+                            "text": (
+                                f"🌡️ <b>Peringatan Suhu Tinggi!</b>\n\n"
+                                f"Suhu tertinggi: <b>{max_temp:.1f}°C</b> (<code>{html.escape(sensor_name)}</code>)\n"
+                                f"⏰ Waktu: {ts_str}\n"
+                                f"<i>Cek ventilasi / beban container di server.</i>"
+                            ),
+                            "parse_mode": "HTML"
+                        })
+
+                # 3. High Disk Usage (>= 85%, cooldown 6 hours per physical disk/mount)
+                ignore_fs = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup2", "autofs", "nsfs"}
+                ignore_pfx = ("/snap/", "/boot", "/run", "/sys", "/proc", "/dev", "/var/lib/docker")
+                seen_dev_sigs = set()
+                for part in sorted(psutil.disk_partitions(all=False), key=lambda p: len(p.mountpoint)):
+                    if (part.fstype or "").lower() in ignore_fs:
+                        continue
+                    if any(part.mountpoint.startswith(p) for p in ignore_pfx):
+                        continue
+                    try:
+                        du = psutil.disk_usage(part.mountpoint)
+                        if du.total < 512 * 1024 * 1024:
+                            continue
+                        dev_sig = (part.device, round(du.total / (1024 ** 3), 1))
+                        if dev_sig in seen_dev_sigs:
+                            continue
+                        seen_dev_sigs.add(dev_sig)
+                        if now_ts - last_disk_alert.get(part.mountpoint, 0.0) < 21600:
+                            continue
+                        if du.percent >= 85.0:
+                            last_disk_alert[part.mountpoint] = now_ts
+                            free_gb = du.free / (1024 ** 3)
+                            tg_api_call("sendMessage", {
+                                "chat_id": tg_chat_id,
+                                "text": (
+                                    f"💾 <b>Peringatan Disk Hampir Penuh!</b>\n\n"
+                                    f"Mount: <code>{html.escape(part.mountpoint)}</code>\n"
+                                    f"Terpakai: <b>{du.percent:.1f}%</b> (sisa <b>{free_gb:.1f} GB</b>)\n"
+                                    f"⏰ Waktu: {ts_str}"
+                                ),
+                                "parse_mode": "HTML"
+                            })
+                    except Exception:
+                        pass
+            except Exception as mon_err:
+                logging.debug(f"Telegram health monitor error: {mon_err}")
+
     threading.Thread(target=_poll_loop, daemon=True, name="TelegramBotPoller").start()
+    threading.Thread(target=_health_alert_loop, daemon=True, name="TelegramHealthAlertMonitor").start()
 
 
 if "unittest" not in sys.modules and "pytest" not in sys.modules:

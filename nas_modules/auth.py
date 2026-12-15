@@ -1,14 +1,19 @@
 """Session resolution, RBAC helpers, and path-level ACL enforcement."""
 
 import os
+import time
+from datetime import datetime
 from functools import wraps
 from flask import session, request, redirect, url_for, flash, jsonify, abort
 from nas_modules.database import (
     ACCESS_RANK,
+    get_conn,
     get_user_by_id,
     get_user_by_username,
     get_effective_shares_for_user,
 )
+
+_SESSION_TOUCH_CACHE = {}
 
 
 def _legacy_admin_fallback():
@@ -31,9 +36,27 @@ def _legacy_admin_fallback():
 
 
 def get_current_user():
-    """Return active user dict for current Flask session, or None if unauthenticated/suspended."""
+    """Return active user dict for current Flask session, or None if unauthenticated/suspended/revoked."""
     if not session.get("logged_in"):
         return None
+    sid = session.get("sid")
+    if sid:
+        try:
+            with get_conn() as conn:
+                row = conn.execute("SELECT revoked FROM web_sessions WHERE sid = ?", (str(sid),)).fetchone()
+                if not row or int(row[0] or 0) == 1:
+                    session.clear()
+                    return None
+                now_ts = time.time()
+                if now_ts - _SESSION_TOUCH_CACHE.get(sid, 0.0) > 60.0:
+                    _SESSION_TOUCH_CACHE[sid] = now_ts
+                    conn.execute(
+                        "UPDATE web_sessions SET last_seen = ? WHERE sid = ?",
+                        (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), str(sid)),
+                    )
+                    conn.commit()
+        except Exception:
+            pass
     uid = session.get("user_id")
     if uid is not None:
         try:

@@ -148,14 +148,14 @@
                     <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-2">
                         <i class="bi bi-palette2"></i> Portal Wallpaper &amp; Backdrop
                     </h2>
-                    <p class="text-[11px] text-slate-300/80 mt-0.5">Choose a low-glare dark NAS backdrop or upload a custom image (JPG, PNG, WEBP, max 10 MB). Applies across Login, Portal, and File Station.</p>
+                    <p class="text-[11px] text-slate-300/80 mt-0.5">Choose a low-glare dark NAS backdrop or upload a custom image (JPG, PNG, WEBP, max 10 MB). Applies immediately across Login, Portal, and File Station — no need to click Save.</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <label class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/35 flex items-center gap-1.5 transition-colors">
-                        <i class="bi bi-image"></i><span>Upload Custom</span>
+                    <label id="wallpaperUploadLabel" class="cursor-pointer px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/35 flex items-center gap-1.5 transition-colors">
+                        <i id="wallpaperUploadIcon" class="bi bi-image"></i><span id="wallpaperUploadText">Upload Custom</span>
                         <input type="file" id="wallpaperFileInput" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden" onchange="uploadCustomWallpaper(this)">
                     </label>
-                    <button type="button" onclick="resetWallpaper()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors">
+                    <button type="button" id="wallpaperResetBtn" onclick="resetWallpaper()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors">
                         Reset Default
                     </button>
                 </div>
@@ -180,12 +180,48 @@
                     </button>
                 </div>
             </div>
+            <div class="px-3 py-2.5 rounded-xl bg-black/30 border border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+                <div class="flex items-center gap-2 min-w-0">
+                    <i class="bi bi-brightness-low-fill text-indigo-300 text-sm"></i>
+                    <div>
+                        <span class="text-slate-200 font-semibold">Backdrop Dimming</span>
+                        <span class="text-slate-400 text-[10px] block">Darken bright custom wallpapers so glass cards stay readable.</span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2.5">
+                    <input type="range" id="wallpaperDimSlider" min="0" max="80" step="2" value="{{ wallpaper_dim|default(38) }}" class="w-32 sm:w-40 accent-indigo-500 cursor-pointer" oninput="previewWallpaperDim(this.value)" onchange="saveWallpaperDim(this.value)">
+                    <span id="wallpaperDimValue" class="font-mono text-indigo-200 font-semibold w-9 text-right">{{ wallpaper_dim|default(38) }}%</span>
+                </div>
+            </div>
             <div id="wallpaperPresetsGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" aria-busy="true">
                 <div class="skeleton-bar h-20 w-full"></div>
                 <div class="skeleton-bar h-20 w-full"></div>
                 <div class="skeleton-bar h-20 w-full"></div>
                 <div class="skeleton-bar h-20 w-full"></div>
                 <div class="skeleton-bar h-20 w-full"></div>
+            </div>
+        </div>
+
+        <!-- Active Web Sessions & Remote Logout -->
+        <div class="mt-5 p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-2">
+                        <i class="bi bi-laptop"></i> Active Web Sessions
+                    </h2>
+                    <p class="text-[11px] text-slate-300/80 mt-0.5">Devices currently signed in to NoraNAS. Revoke unrecognized sessions immediately.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="loadWebSessions()" class="px-2.5 py-1.5 rounded-xl text-xs bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10" title="Refresh Sessions">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                    <button type="button" onclick="revokeOtherSessions()" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30 transition-colors">
+                        Logout Other Devices
+                    </button>
+                </div>
+            </div>
+            <div id="activeSessionsList" class="space-y-2 text-xs">
+                <div class="skeleton-bar h-11 w-full"></div>
             </div>
         </div>
     </section>
@@ -625,7 +661,38 @@ window.runMaintenance = async function(target) {
 // Appearance & Wallpaper Picker
 function _refreshLiveWallpaperBg(ver) {
     const bust = ver || Date.now();
-    document.body.style.backgroundImage = `url('/image.jpg?v=${bust}')`;
+    const imgUrl = `/image.jpg?v=${bust}`;
+    // Preload before swapping so background never flashes blank
+    const probe = new Image();
+    probe.onload = () => {
+        document.body.style.backgroundImage = `url('${imgUrl}')`;
+    };
+    probe.onerror = () => {
+        document.body.style.backgroundImage = `url('${imgUrl}')`;
+    };
+    probe.src = imgUrl;
+}
+
+function _formatBytesShort(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return 'Your uploaded image';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function _setWallpaperBusy(busy, labelText) {
+    const lbl = document.getElementById('wallpaperUploadLabel');
+    const icon = document.getElementById('wallpaperUploadIcon');
+    const txt = document.getElementById('wallpaperUploadText');
+    const input = document.getElementById('wallpaperFileInput');
+    const resetBtn = document.getElementById('wallpaperResetBtn');
+    if (lbl) lbl.classList.toggle('opacity-60', !!busy);
+    if (lbl) lbl.classList.toggle('pointer-events-none', !!busy);
+    if (input) input.disabled = !!busy;
+    if (resetBtn) resetBtn.disabled = !!busy;
+    if (icon) icon.className = busy ? 'bi bi-arrow-repeat animate-spin' : 'bi bi-image';
+    if (txt) txt.textContent = busy ? (labelText || 'Uploading...') : 'Upload Custom';
 }
 
 async function loadWallpaperSettings() {
@@ -642,13 +709,21 @@ async function loadWallpaperSettings() {
         const actEl = document.getElementById('wallpaperActivePath');
         if (dirEl) { dirEl.textContent = d.wallpaper_dir || '--'; dirEl.title = d.wallpaper_dir || ''; }
         if (actEl) { actEl.textContent = d.active_path || '--'; actEl.title = d.active_path || ''; }
+        if (d.dim !== undefined && d.dim !== null) {
+            const sl = document.getElementById('wallpaperDimSlider');
+            const vl = document.getElementById('wallpaperDimValue');
+            if (sl) sl.value = d.dim;
+            if (vl) vl.textContent = `${d.dim}%`;
+            document.documentElement.style.setProperty('--backdrop-dim', (Number(d.dim) / 100).toFixed(2));
+        }
         const items = [...(d.presets || [])];
         if (d.has_custom) {
+            const customThumbUrl = d.custom_url || `/api/settings/wallpaper/custom?v=${encodeURIComponent(d.version || Date.now())}`;
             items.push({
                 id: 'custom',
                 name: 'Custom Upload',
-                description: 'Your uploaded image',
-                swatch: `url('/image.jpg?v=${esc(d.version)}') center/cover no-repeat`,
+                description: _formatBytesShort(d.custom_size),
+                swatch: `url('${customThumbUrl}') center/cover no-repeat`,
             });
         }
         grid.removeAttribute('aria-busy');
@@ -797,52 +872,163 @@ window.applyBindMountNow = async function() {
 };
 
 window.selectWallpaperPreset = async function(presetId) {
-    const r = await fetch('/api/settings/wallpaper', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ preset: presetId }),
-    });
-    const d = await r.json();
-    if (d.success) {
-        _refreshLiveWallpaperBg(d.version);
-        showPortalToast(d.message || 'Wallpaper updated.');
-        loadWallpaperSettings();
-    } else {
-        portalPopup('Wallpaper Error', d.message || 'Could not apply wallpaper.', true);
+    try {
+        const r = await fetch('/api/settings/wallpaper', {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ preset: presetId }),
+        });
+        const d = await r.json().catch(() => ({ success: false, message: `Server returned HTTP ${r.status}.` }));
+        if (r.ok && d.success) {
+            _refreshLiveWallpaperBg(d.version);
+            showPortalToast(d.message || 'Wallpaper updated.');
+            loadWallpaperSettings();
+        } else {
+            portalPopup('Wallpaper Error', d.message || 'Could not apply wallpaper.', true);
+        }
+    } catch (err) {
+        portalPopup('Wallpaper Error', err?.message || 'Network error while updating wallpaper.', true);
     }
 };
 
 window.uploadCustomWallpaper = async function(input) {
     if (!input || !input.files || !input.files[0]) return;
+    const file = input.files[0];
+    const allowedExt = /\.(jpe?g|png|webp)$/i;
+    if (!allowedExt.test(file.name)) {
+        input.value = '';
+        portalPopup('Unsupported Format', 'Please choose a JPG, PNG, or WEBP image.', true);
+        return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+        input.value = '';
+        portalPopup('File Too Large', 'Maximum wallpaper size is 10 MB.', true);
+        return;
+    }
     const fd = new FormData();
-    fd.append('wallpaper', input.files[0]);
-    const r = await fetch('/api/settings/wallpaper', { method: 'POST', credentials: 'same-origin', body: fd });
-    const d = await r.json();
-    input.value = '';
-    if (d.success) {
-        _refreshLiveWallpaperBg(d.version);
-        showPortalToast(d.message || 'Custom wallpaper uploaded.');
-        loadWallpaperSettings();
-    } else {
-        portalPopup('Upload Failed', d.message || 'Could not upload wallpaper.', true);
+    fd.append('wallpaper', file);
+    _setWallpaperBusy(true, 'Uploading...');
+    try {
+        const r = await fetch('/api/settings/wallpaper', { method: 'POST', credentials: 'same-origin', cache: 'no-store', body: fd });
+        const d = await r.json().catch(() => ({ success: false, message: `Server returned HTTP ${r.status}.` }));
+        if (r.ok && d.success) {
+            _refreshLiveWallpaperBg(d.version);
+            showPortalToast(d.message || 'Custom wallpaper uploaded.');
+            loadWallpaperSettings();
+        } else {
+            portalPopup('Upload Failed', d.message || 'Could not upload wallpaper.', true);
+        }
+    } catch (err) {
+        portalPopup('Upload Failed', err?.message || 'Network error while uploading wallpaper.', true);
+    } finally {
+        input.value = '';
+        _setWallpaperBusy(false);
+    }
+};
+
+window.previewWallpaperDim = function(val) {
+    const n = Math.max(0, Math.min(80, Number(val) || 0));
+    const vl = document.getElementById('wallpaperDimValue');
+    if (vl) vl.textContent = `${n}%`;
+    document.documentElement.style.setProperty('--backdrop-dim', (n / 100).toFixed(2));
+};
+
+window.saveWallpaperDim = async function(val) {
+    const n = Math.max(0, Math.min(80, Number(val) || 0));
+    try {
+        const r = await fetch('/api/settings/wallpaper', {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dim: n }),
+        });
+        const d = await r.json().catch(() => ({ success: false }));
+        if (r.ok && d.success) {
+            showPortalToast(`Backdrop dimming set to ${d.dim}%.`);
+        }
+    } catch (err) {
+        // Keep preview even if offline
     }
 };
 
 window.resetWallpaper = async function() {
-    const r = await fetch('/api/settings/wallpaper', { method: 'DELETE', credentials: 'same-origin' });
-    const d = await r.json();
-    if (d.success) {
-        _refreshLiveWallpaperBg(d.version);
-        showPortalToast('Wallpaper reset to default.');
-        loadWallpaperSettings();
-    } else {
-        portalPopup('Reset Failed', d.message || 'Could not reset wallpaper.', true);
+    _setWallpaperBusy(true, 'Resetting...');
+    try {
+        const r = await fetch('/api/settings/wallpaper', { method: 'DELETE', credentials: 'same-origin', cache: 'no-store' });
+        const d = await r.json().catch(() => ({ success: false, message: `Server returned HTTP ${r.status}.` }));
+        if (r.ok && d.success) {
+            _refreshLiveWallpaperBg(d.version);
+            showPortalToast('Wallpaper reset to default.');
+            loadWallpaperSettings();
+        } else {
+            portalPopup('Reset Failed', d.message || 'Could not reset wallpaper.', true);
+        }
+    } catch (err) {
+        portalPopup('Reset Failed', err?.message || 'Network error while resetting wallpaper.', true);
+    } finally {
+        _setWallpaperBusy(false);
     }
+};
+
+window.loadWebSessions = async function() {
+    const wrap = document.getElementById('activeSessionsList');
+    if (!wrap) return;
+    try {
+        const r = await fetch('/api/settings/sessions?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+        const d = await r.json();
+        if (!d.success || !Array.isArray(d.sessions) || d.sessions.length === 0) {
+            wrap.innerHTML = '<div class="text-slate-400 py-2">No active tracked sessions found.</div>';
+            return;
+        }
+        wrap.innerHTML = d.sessions.map(s => {
+            const curBadge = s.is_current
+                ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">This Device</span>'
+                : `<button type="button" onclick="revokeWebSession('${esc(s.sid)}')" class="px-2 py-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30">Revoke</button>`;
+            return `
+                <div class="px-3 py-2.5 rounded-xl bg-black/30 border border-white/10 flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-semibold text-white">${esc(s.device)}</span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-indigo-200">${esc(s.username)}</span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-sky-500/15 text-sky-200 border border-sky-400/25">${esc(s.network_label)}</span>
+                        </div>
+                        <div class="text-[10px] font-mono text-slate-400">IP: ${esc(s.ip)} &middot; Last active: ${esc(s.last_seen)}</div>
+                    </div>
+                    <div class="shrink-0">${curBadge}</div>
+                </div>`;
+        }).join('');
+    } catch (err) {
+        wrap.innerHTML = '<div class="text-rose-300 py-2">Failed to load active sessions.</div>';
+    }
+};
+
+window.revokeWebSession = async function(sid) {
+    try {
+        const r = await fetch(`/api/settings/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', credentials: 'same-origin' });
+        const d = await r.json();
+        if (d.success) {
+            showPortalToast(d.message || 'Session revoked.');
+            loadWebSessions();
+        } else {
+            portalPopup('Revoke Failed', d.message || 'Could not revoke session.', true);
+        }
+    } catch (err) {
+        portalPopup('Revoke Failed', 'Network error while revoking session.', true);
+    }
+};
+
+window.revokeOtherSessions = async function() {
+    const ok = await portalConfirm('Logout Other Devices', 'Revoke all active NoraNAS sessions except this browser?', 'Logout Others', true);
+    if (!ok) return;
+    await revokeWebSession('others');
 };
 
 document.addEventListener('DOMContentLoaded', () => {
     loadWallpaperSettings();
+    loadWebSessions();
     const h = (window.location.hash || '').replace('#', '').toLowerCase();
     if (['general', 'storage', 'audit', 'backup'].includes(h)) {
         switchSetTab(h);

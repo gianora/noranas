@@ -346,6 +346,30 @@ def api_nas_telemetry():
     except Exception:
         pass
 
+    power_info = None
+    try:
+        ac_p = "/sys/class/power_supply/ADP1/online"
+        bat_p = "/sys/class/power_supply/BAT0/capacity"
+        bat_s = "/sys/class/power_supply/BAT0/status"
+        if os.path.exists(bat_p) or os.path.exists(ac_p):
+            ac_val = None
+            if os.path.exists(ac_p):
+                with open(ac_p, "r", encoding="utf-8") as f:
+                    ac_val = f.read().strip() == "1"
+            bat_pct = None
+            if os.path.exists(bat_p):
+                with open(bat_p, "r", encoding="utf-8") as f:
+                    raw = f.read().strip()
+                    if raw.isdigit():
+                        bat_pct = int(raw)
+            bat_st = ""
+            if os.path.exists(bat_s):
+                with open(bat_s, "r", encoding="utf-8") as f:
+                    bat_st = f.read().strip()
+            power_info = {"ac_online": ac_val, "battery_pct": bat_pct, "status": bat_st}
+    except Exception:
+        power_info = None
+
     return jsonify({
         "success": True,
         "cpu": {
@@ -379,7 +403,340 @@ def api_nas_telemetry():
             "active_links": _RUNTIME_HOOKS["get_active_links_count"](),
             "trash_count": _RUNTIME_HOOKS["get_trash_count"](),
         },
+        "power": power_info,
         "firewall": fw_info,
+        "updated_at": time.strftime("%H:%M:%S"),
+    })
+
+
+@nas_portal_bp.route("/api/nas/top-processes", methods=["GET"])
+@admin_required
+def api_nas_top_processes():
+    """Return top processes sorted by CPU or RAM for the mini Task Manager modal."""
+    sort_by = (request.args.get("sort") or "cpu").strip().lower()
+    procs = []
+    for p in psutil.process_iter(["pid", "name", "username", "cpu_percent", "memory_info", "memory_percent"]):
+        try:
+            info = p.info
+            mem_mb = round((info["memory_info"].rss / (1024 * 1024)), 1) if info.get("memory_info") else 0.0
+            procs.append({
+                "pid": info.get("pid"),
+                "name": (info.get("name") or "unknown")[:48],
+                "user": (info.get("username") or "")[:24],
+                "cpu_pct": round(float(info.get("cpu_percent") or 0.0), 1),
+                "mem_mb": mem_mb,
+                "mem_pct": round(float(info.get("memory_percent") or 0.0), 1),
+            })
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    key_fn = (lambda x: (x["mem_mb"], x["cpu_pct"])) if sort_by == "ram" else (lambda x: (x["cpu_pct"], x["mem_mb"]))
+    procs.sort(key=key_fn, reverse=True)
+    return jsonify({"success": True, "sort": sort_by, "processes": procs[:10], "updated_at": time.strftime("%H:%M:%S")})
+
+
+@nas_portal_bp.route("/api/nas/recent-activity", methods=["GET"])
+@admin_required
+def api_nas_recent_activity():
+    """Return latest audit log events for the header Activity drawer."""
+    limit = max(1, min(30, int(request.args.get("limit", 12) or 12)))
+    rows = []
+    try:
+        from nas_modules.database import get_conn
+        with get_conn() as conn:
+            cur = conn.execute(
+                "SELECT id, ts, action, actor, ip, target, details FROM audit_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+            for r in cur.fetchall():
+                rows.append({
+                    "id": r[0],
+                    "ts": r[1] or "",
+                    "action": r[2] or "",
+                    "actor": r[3] or "system",
+                    "ip": r[4] or "",
+                    "target": r[5] or "",
+                    "details": r[6] or "",
+                })
+    except Exception as e:
+        return jsonify({"success": False, "message": str(e), "events": []}), 500
+    return jsonify({"success": True, "events": rows})
+
+
+@nas_portal_bp.route("/api/nas/network-details", methods=["GET"])
+@admin_required
+def api_nas_network_details():
+    """Return clean NAS-focused network info: Quick Connect endpoints, physical/VPN interfaces, and active SMB clients."""
+    import ipaddress
+    import socket
+
+    virtual_prefixes = (
+        "lo", "docker", "br-", "veth", "virbr", "cni", "flannel",
+        "podman", "kube", "dummy", "tunl", "sit", "ip6tnl",
+    )
+    virtual_substrings = ("loopback", "vethernet", "vmware", "virtualbox", "wsl", "hyper-v")
+
+    addrs_map = psutil.net_if_addrs() or {}
+    stats_map = psutil.net_if_stats() or {}
+    io_map = psutil.net_io_counters(pernic=True) or {}
+
+    interfaces = []
+    lan_ip = ""
+    vpn_ip = ""
+
+    for name, addr_list in addrs_map.items():
+        low = name.lower()
+        if any(low == p or low.startswith(p) for p in virtual_prefixes):
+            continue
+        if any(sub in low for sub in virtual_substrings):
+            continue
+
+        ipv4 = ""
+        mac = ""
+        for a in addr_list:
+            fam_name = getattr(a.family, "name", str(a.family))
+            if fam_name == "AF_INET" and a.address and not a.address.startswith("127."):
+                if not ipv4:
+                    ipv4 = a.address
+            elif fam_name in ("AF_LINK", "AF_PACKET") and a.address and a.address != "00:00:00:00:00:00":
+                if not mac:
+                    mac = a.address
+
+        st = stats_map.get(name)
+        is_up = bool(st.isup) if st else False
+        speed_mbps = int(st.speed) if (st and st.speed) else 0
+        io_c = io_map.get(name)
+        sent_b = int(io_c.bytes_sent) if io_c else 0
+        recv_b = int(io_c.bytes_recv) if io_c else 0
+        errors = int((io_c.errin + io_c.errout + io_c.dropin + io_c.dropout)) if io_c else 0
+
+        # Skip completely empty/down interfaces with no IP and no traffic
+        if not ipv4 and not is_up and sent_b == 0 and recv_b == 0:
+            continue
+
+        # Classify interface type
+        is_vpn = any(k in low for k in ("tailscale", "wg", "tun", "tap", "zt", "vpn", "nord", "wireguard"))
+        if not is_vpn and ipv4:
+            try:
+                if ipaddress.ip_address(ipv4) in ipaddress.ip_network("100.64.0.0/10"):
+                    is_vpn = True
+            except ValueError:
+                pass
+        is_wifi = any(k in low for k in ("wl", "wi-fi", "wifi", "wlan"))
+        kind = "VPN" if is_vpn else ("Wi-Fi" if is_wifi else "Ethernet")
+
+        if ipv4 and is_up:
+            if is_vpn and not vpn_ip:
+                vpn_ip = ipv4
+            elif not is_vpn and not lan_ip:
+                lan_ip = ipv4
+
+        warning = ""
+        if is_up and kind == "Ethernet" and 0 < speed_mbps < 1000:
+            warning = f"{speed_mbps} Mbps link (check cable/port)"
+        elif errors > 0:
+            warning = f"{errors} packet errors/drops"
+
+        interfaces.append({
+            "name": name,
+            "kind": kind,
+            "is_up": is_up,
+            "speed_mbps": speed_mbps,
+            "ipv4": ipv4,
+            "mac": mac,
+            "bytes_sent": sent_b,
+            "bytes_recv": recv_b,
+            "errors": errors,
+            "warning": warning,
+        })
+
+    kind_rank = {"Ethernet": 0, "Wi-Fi": 1, "VPN": 2}
+    interfaces.sort(key=lambda x: (0 if (x["is_up"] and x["ipv4"]) else 1, kind_rank.get(x["kind"], 3), x["name"]))
+
+    port = _RUNTIME_HOOKS["get_server_port"]()
+    hostname = socket.gethostname()
+    quick_connect = []
+    if lan_ip:
+        quick_connect.append({"label": "LAN Web Portal", "value": f"http://{lan_ip}:{port}", "kind": "lan"})
+        quick_connect.append({"label": "LAN SMB Share", "value": f"\\\\{lan_ip}", "kind": "smb"})
+    if vpn_ip:
+        quick_connect.append({"label": "VPN / Tailscale Web", "value": f"http://{vpn_ip}:{port}", "kind": "vpn"})
+        quick_connect.append({"label": "VPN / Tailscale SMB", "value": f"\\\\{vpn_ip}", "kind": "vpn"})
+
+    smb_available = False
+    smb_clients = []
+    try:
+        env = get_samba_environment()
+        smb_available = bool(env.get("is_linux") and env.get("smbd_status") == "active")
+        smb_clients = env.get("connections") or []
+    except Exception:
+        smb_available = False
+        smb_clients = []
+
+    return jsonify({
+        "success": True,
+        "hostname": hostname,
+        "quick_connect": quick_connect,
+        "interfaces": interfaces,
+        "smb_available": smb_available,
+        "smb_clients": smb_clients,
+        "updated_at": time.strftime("%H:%M:%S"),
+    })
+
+
+@nas_portal_bp.route("/api/nas/storage-details", methods=["GET"])
+@admin_required
+def api_nas_storage_details():
+    """Return real mounted filesystems and physical disk info (with optional SMART health/temp)."""
+    ignore_fs = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup2", "autofs", "fuse.lxcfs", "nsfs"}
+    ignore_mnt_prefixes = ("/snap/", "/boot", "/run", "/sys", "/proc", "/dev", "/var/lib/docker")
+
+    seen_devs = set()
+    mounts = []
+    for part in psutil.disk_partitions(all=False):
+        if (part.fstype or "").lower() in ignore_fs:
+            continue
+        if any(part.mountpoint.startswith(p) for p in ignore_mnt_prefixes):
+            continue
+        # Deduplicate bind mounts pointing to the same device unless distinct top-level mount
+        dev_key = (part.device, part.mountpoint)
+        if dev_key in seen_devs:
+            continue
+        try:
+            u = psutil.disk_usage(part.mountpoint)
+            if u.total < 512 * 1024 * 1024:
+                continue
+            seen_devs.add(dev_key)
+            mounts.append({
+                "mountpoint": part.mountpoint,
+                "device": part.device,
+                "fstype": part.fstype or "unknown",
+                "total_gb": round(u.total / (1024 ** 3), 1),
+                "used_gb": round(u.used / (1024 ** 3), 1),
+                "free_gb": round(u.free / (1024 ** 3), 1),
+                "percent": round(float(u.percent), 1),
+            })
+        except (PermissionError, OSError):
+            continue
+    # Deduplicate same device+total+used bind mounts (keep shortest mountpoint path)
+    dedup_map = {}
+    for m in sorted(mounts, key=lambda x: len(x["mountpoint"])):
+        sig = (m["device"], m["total_gb"])
+        if sig not in dedup_map:
+            dedup_map[sig] = m
+    mounts = list(dedup_map.values())
+
+    disks = []
+    if platform.system() == "Linux" and shutil.which("lsblk"):
+        rc, out, _ = _default_runner(["lsblk", "-J", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE"], timeout=4)
+        if rc == 0 and out:
+            try:
+                parsed = json.loads(out)
+                smart_bin = shutil.which("smartctl")
+                can_smart = bool(smart_bin and (_is_root_user() or _has_passwordless_sudo()))
+                for bd in (parsed.get("blockdevices") or []):
+                    if bd.get("type") != "disk":
+                        continue
+                    dname = bd.get("name") or ""
+                    if dname.startswith(("loop", "ram", "zram")):
+                        continue
+                    rota = bd.get("rota")
+                    is_hdd = bool(rota in (True, 1, "1"))
+                    disk_rec = {
+                        "device": f"/dev/{dname}",
+                        "model": (bd.get("model") or dname).strip(),
+                        "size": bd.get("size") or "",
+                        "media": "HDD" if is_hdd else "SSD",
+                        "transport": (bd.get("tran") or "").upper(),
+                        "smart_status": None,
+                        "temp_c": None,
+                    }
+                    if can_smart:
+                        cmd = _with_priv([smart_bin, "-H", "-A", "-j", f"/dev/{dname}"], not _is_root_user())
+                        rc_s, out_s, _ = _default_runner(cmd, timeout=4)
+                        if out_s:
+                            try:
+                                sj = json.loads(out_s)
+                                st_obj = sj.get("smart_status") or {}
+                                if "passed" in st_obj:
+                                    disk_rec["smart_status"] = "PASSED" if st_obj["passed"] else "FAILED"
+                                t_obj = sj.get("temperature") or {}
+                                if t_obj.get("current") is not None:
+                                    disk_rec["temp_c"] = int(t_obj["current"])
+                            except Exception:
+                                pass
+                    disks.append(disk_rec)
+            except Exception:
+                pass
+
+    return jsonify({
+        "success": True,
+        "base_dir": os.path.abspath(_RUNTIME_HOOKS["get_directory"]()),
+        "mounts": mounts,
+        "disks": disks,
+        "updated_at": time.strftime("%H:%M:%S"),
+    })
+
+
+@nas_portal_bp.route("/api/nas/storage-top-folders", methods=["GET"])
+@admin_required
+def api_nas_storage_top_folders():
+    """On-demand scan of top largest folders under the NAS base directory."""
+    base_dir = os.path.abspath(_RUNTIME_HOOKS["get_directory"]())
+    if not os.path.isdir(base_dir):
+        return jsonify({"success": False, "message": "Base NAS directory not found.", "folders": []}), 404
+
+    folders = []
+    try:
+        entries = [e for e in os.scandir(base_dir) if e.is_dir(follow_symlinks=True) and not e.name.startswith(".")]
+    except OSError as e:
+        return jsonify({"success": False, "message": str(e), "folders": []}), 500
+
+    # Expand 1 level deeper if base_dir only holds 1-3 top bind-mount roots (e.g. /srv/nas -> NAS-SSD, NAS-Indra)
+    scan_targets = []
+    for e in entries:
+        scan_targets.append((e.name, e.path))
+        if len(entries) <= 4:
+            try:
+                for sub in os.scandir(e.path):
+                    if sub.is_dir(follow_symlinks=False) and not sub.name.startswith("."):
+                        scan_targets.append((f"{e.name}/{sub.name}", sub.path))
+            except OSError:
+                pass
+
+    use_du = platform.system() == "Linux" and bool(shutil.which("du"))
+    for label, fpath in scan_targets[:40]:
+        size_b = 0
+        if use_du:
+            rc, out, _ = _default_runner(["du", "-sb", fpath], timeout=6)
+            if rc == 0 and out:
+                try:
+                    size_b = int(out.split()[0])
+                except (ValueError, IndexError):
+                    size_b = 0
+        else:
+            # Bounded walk on Windows so UI never hangs
+            count = 0
+            for root, _, fnames in os.walk(fpath):
+                for fn in fnames:
+                    count += 1
+                    if count > 15000:
+                        break
+                    try:
+                        size_b += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+                if count > 15000:
+                    break
+        folders.append({"name": label, "path": fpath, "bytes": size_b})
+
+    # Keep only sub-folders if deeper level existed, otherwise top-level
+    deeper = [f for f in folders if "/" in f["name"]]
+    result = deeper if len(deeper) >= 3 else [f for f in folders if "/" not in f["name"]]
+    result.sort(key=lambda x: x["bytes"], reverse=True)
+    return jsonify({
+        "success": True,
+        "base_dir": base_dir,
+        "folders": result[:8],
         "updated_at": time.strftime("%H:%M:%S"),
     })
 

@@ -144,23 +144,29 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 gap-3 lg:flex-1 lg:min-h-0">
             <!-- Metric 1: CPU -->
             <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                         <span class="widget-icon-box"><i class="bi bi-cpu-fill"></i></span>
                         <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">CPU</span>
                     </div>
-                    <a href="{{ url_for('list_files', req_path='') }}" class="text-slate-400 hover:text-white transition-colors" title="Open File Station">
-                        <i class="bi bi-box-arrow-up-right text-xs"></i>
-                    </a>
+                    <div class="flex items-center gap-1.5">
+                        <span id="badgeCpuTemp" class="hidden px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">--&deg;C</span>
+                        <button type="button" onclick="openTopProcessesModal('cpu')" class="text-slate-400 hover:text-white transition-colors" title="Top CPU Processes" aria-label="View Top CPU Processes">
+                            <i class="bi bi-box-arrow-up-right text-xs"></i>
+                        </button>
+                    </div>
                 </div>
-                <div class="flex items-center justify-center my-1">
-                    <div class="relative w-16 h-16 flex items-center justify-center">
-                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 84 84">
+                <div class="flex items-center justify-center gap-3 my-1">
+                    <div class="relative w-14 h-14 flex items-center justify-center shrink-0">
+                        <svg class="w-14 h-14 -rotate-90" viewBox="0 0 84 84">
                             <circle class="gauge-ring-bg" cx="42" cy="42" r="34"></circle>
                             <circle id="ringCpu" class="gauge-ring-fg" cx="42" cy="42" r="34" stroke="#f97316" stroke-dasharray="213.63" stroke-dashoffset="213.63"></circle>
                         </svg>
-                        <span id="valCpuPct" class="absolute text-xs font-bold font-mono text-white">--%</span>
+                        <span id="valCpuPct" class="absolute text-[11px] font-bold font-mono text-white">--%</span>
                     </div>
+                    <svg class="w-24 h-10 overflow-visible shrink-0" viewBox="0 0 96 36" aria-hidden="true">
+                        <polyline id="sparkCpu" fill="none" stroke="#f97316" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="0,34 96,34"></polyline>
+                    </svg>
                 </div>
                 <div id="metaCpu" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
                     Loading CPU metrics...
@@ -169,23 +175,26 @@
 
             <!-- Metric 2: RAM -->
             <div class="glass-widget rounded-2xl p-3.5 flex flex-col justify-between min-h-[144px] lg:min-h-0">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                         <span class="widget-icon-box"><i class="bi bi-memory"></i></span>
                         <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">RAM</span>
                     </div>
-                    <a href="{{ url_for('list_files', req_path='') }}" class="text-slate-400 hover:text-white transition-colors" title="Open File Station">
+                    <button type="button" onclick="openTopProcessesModal('ram')" class="text-slate-400 hover:text-white transition-colors" title="Top RAM Processes" aria-label="View Top RAM Processes">
                         <i class="bi bi-box-arrow-up-right text-xs"></i>
-                    </a>
+                    </button>
                 </div>
-                <div class="flex items-center justify-center my-1">
-                    <div class="relative w-16 h-16 flex items-center justify-center">
-                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 84 84">
+                <div class="flex items-center justify-center gap-3 my-1">
+                    <div class="relative w-14 h-14 flex items-center justify-center shrink-0">
+                        <svg class="w-14 h-14 -rotate-90" viewBox="0 0 84 84">
                             <circle class="gauge-ring-bg" cx="42" cy="42" r="34"></circle>
                             <circle id="ringRam" class="gauge-ring-fg" cx="42" cy="42" r="34" stroke="#22c55e" stroke-dasharray="213.63" stroke-dashoffset="213.63"></circle>
                         </svg>
-                        <span id="valRamPct" class="absolute text-xs font-bold font-mono text-white">--%</span>
+                        <span id="valRamPct" class="absolute text-[11px] font-bold font-mono text-white">--%</span>
                     </div>
+                    <svg class="w-24 h-10 overflow-visible shrink-0" viewBox="0 0 96 36" aria-hidden="true">
+                        <polyline id="sparkRam" fill="none" stroke="#22c55e" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="0,34 96,34"></polyline>
+                    </svg>
                 </div>
                 <div id="metaRam" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
                     Loading memory metrics...
@@ -199,9 +208,9 @@
                         <span class="widget-icon-box"><i class="bi bi-hdd-fill"></i></span>
                         <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Storage</span>
                     </div>
-                    <a href="{{ url_for('settings_dashboard') }}#storage" class="text-slate-400 hover:text-white transition-colors" title="Storage & Quotas">
+                    <button type="button" onclick="openStorageModal()" class="text-slate-400 hover:text-white transition-colors" title="Storage &amp; Disk Health" aria-label="Open Storage Inspector">
                         <i class="bi bi-box-arrow-up-right text-xs"></i>
-                    </a>
+                    </button>
                 </div>
                 <div id="storageSingleWrap" class="flex items-center justify-center my-1">
                     <div class="relative w-16 h-16 flex items-center justify-center">
@@ -225,9 +234,9 @@
                         <span class="widget-icon-box"><i class="bi bi-ethernet"></i></span>
                         <span class="text-[11px] font-bold uppercase tracking-wider text-slate-200">Network</span>
                     </div>
-                    <a href="{{ url_for('settings_dashboard') }}" class="text-slate-400 hover:text-white transition-colors" title="Network & Settings">
+                    <button type="button" onclick="openNetworkModal()" class="text-slate-400 hover:text-white transition-colors" title="Network &amp; Connected Clients" aria-label="Open Network Details">
                         <i class="bi bi-box-arrow-up-right text-xs"></i>
-                    </a>
+                    </button>
                 </div>
                 <div class="space-y-2 my-1">
                     <div class="flex items-center gap-2 text-xs">
@@ -244,6 +253,10 @@
                         </div>
                         <span id="valNetDown" class="font-mono text-emerald-300 text-[11px] w-20 text-right shrink-0">0.0 B/s</span>
                     </div>
+                    <svg class="w-full h-7 overflow-visible" viewBox="0 0 180 24" preserveAspectRatio="none" aria-hidden="true">
+                        <polyline id="sparkNetDown" fill="none" stroke="#34d399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="0,22 180,22"></polyline>
+                        <polyline id="sparkNetUp" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="0,22 180,22"></polyline>
+                    </svg>
                 </div>
                 <div id="metaNetwork" class="text-center text-[11px] font-mono text-slate-300/85 truncate">
                     Total Recv: -- &middot; Sent: --
@@ -277,6 +290,12 @@
                             {{ 'Active' if stats.tg_enabled else 'Disabled' }}
                         </span>
                     </div>
+                    <div id="svcPowerRow" class="hidden flex items-center justify-between">
+                        <span class="text-slate-300 text-[11px]">Power / Battery</span>
+                        <span id="svcPowerState" class="inline-flex items-center gap-1.5 font-mono text-[11px] text-emerald-300">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>--
+                        </span>
+                    </div>
                 </div>
                 <div id="metaUptime" class="text-center text-[11px] font-mono text-slate-300/85 truncate pt-1 border-t border-white/10">
                     Uptime: --
@@ -306,6 +325,85 @@
             </div>
         </div>
     </section>
+
+    <!-- Storage & Disk Health Modal -->
+    <div id="storageDetailsModal" class="portal-modal fixed inset-0 bg-black/70 z-[210] hidden items-center justify-center p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Storage Inspector" onclick="if(event.target===this) closeStorageModal()">
+        <div class="portal-surface rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl border border-white/15">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-black/25">
+                <div class="flex items-center gap-2 min-w-0">
+                    <i class="bi bi-hdd-fill text-amber-300 text-sm"></i>
+                    <span class="text-xs font-bold uppercase tracking-wider text-white">Storage &amp; Disk Health</span>
+                    <span id="storageModalUpdatedAt" class="text-[10px] font-mono text-slate-400"></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <a href="{{ url_for('settings_dashboard') }}#storage" class="px-2.5 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-indigo-200 border border-white/10 no-underline">Manage</a>
+                    <button type="button" onclick="loadStorageDetails()" class="px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button type="button" onclick="closeStorageModal()" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10">Esc</button>
+                </div>
+            </div>
+            <div id="storageModalBody" class="p-4 max-h-[72vh] overflow-y-auto space-y-4 text-xs">
+                <div class="skeleton-bar h-16 w-full"></div>
+                <div class="skeleton-bar h-16 w-full"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Network Details & Connected Clients Modal -->
+    <div id="networkDetailsModal" class="portal-modal fixed inset-0 bg-black/70 z-[210] hidden items-center justify-center p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Network Details" onclick="if(event.target===this) closeNetworkModal()">
+        <div class="portal-surface rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl border border-white/15">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-black/25">
+                <div class="flex items-center gap-2 min-w-0">
+                    <i class="bi bi-ethernet text-sky-300 text-sm"></i>
+                    <span class="text-xs font-bold uppercase tracking-wider text-white">Network &amp; Clients</span>
+                    <span id="netModalHostname" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-300 hidden"></span>
+                    <span id="netModalUpdatedAt" class="text-[10px] font-mono text-slate-400"></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="loadNetworkDetails()" class="px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button type="button" onclick="closeNetworkModal()" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10">Esc</button>
+                </div>
+            </div>
+            <div id="netModalBody" class="p-4 max-h-[70vh] overflow-y-auto space-y-4 text-xs">
+                <div class="skeleton-bar h-14 w-full"></div>
+                <div class="skeleton-bar h-20 w-full"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Top Processes Modal (Mini Task Manager) -->
+    <div id="topProcessesModal" class="portal-modal fixed inset-0 bg-black/70 z-[210] hidden items-center justify-center p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Top Processes" onclick="if(event.target===this) closeTopProcessesModal()">
+        <div class="portal-surface rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl border border-white/15">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-black/25">
+                <div class="flex items-center gap-2">
+                    <i class="bi bi-cpu-fill text-indigo-300 text-sm"></i>
+                    <span class="text-xs font-bold uppercase tracking-wider text-white">Top System Processes</span>
+                    <span id="topProcUpdatedAt" class="text-[10px] font-mono text-slate-400"></span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="btnSortCpu" onclick="loadTopProcesses('cpu')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/35">CPU</button>
+                    <button type="button" id="btnSortRam" onclick="loadTopProcesses('ram')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 text-slate-300 border border-white/10">RAM</button>
+                    <button type="button" onclick="loadTopProcesses()" class="px-2 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button type="button" onclick="closeTopProcessesModal()" class="px-2 py-1 rounded-lg text-[11px] font-mono bg-white/10 hover:bg-white/15 text-slate-200 border border-white/10">Esc</button>
+                </div>
+            </div>
+            <div class="p-3 max-h-[60vh] overflow-y-auto">
+                <table class="w-full text-left text-xs font-mono">
+                    <thead class="text-[10px] uppercase text-slate-400 border-b border-white/10">
+                        <tr>
+                            <th class="py-1.5 px-2">PID</th>
+                            <th class="py-1.5 px-2">Process</th>
+                            <th class="py-1.5 px-2">User</th>
+                            <th class="py-1.5 px-2 text-right">CPU %</th>
+                            <th class="py-1.5 px-2 text-right">RAM</th>
+                        </tr>
+                    </thead>
+                    <tbody id="topProcBody" class="divide-y divide-white/5 text-slate-200">
+                        <tr><td colspan="5" class="py-6 text-center text-slate-400">Loading processes...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 
     {% else %}
     <!-- STANDARD DEPARTMENT USER FLOATING GLASS PORTAL -->
@@ -446,6 +544,342 @@ if (pwForm) {
         el.setAttribute('stroke', ringColor(clamped, baseColor));
     }
 
+    const _histCpu = [];
+    const _histRam = [];
+    const _histNetUp = [];
+    const _histNetDown = [];
+    const MAX_HIST = 24;
+
+    function pushHist(arr, val) {
+        arr.push(Number(val) || 0);
+        if (arr.length > MAX_HIST) arr.shift();
+    }
+
+    function renderSparkline(elId, arr, w, h, maxVal) {
+        const el = document.getElementById(elId);
+        if (!el || arr.length === 0) return;
+        const cap = Math.max(1, maxVal || Math.max(...arr, 1));
+        const pts = arr.map((v, i) => {
+            const x = arr.length === 1 ? w : (i / (arr.length - 1)) * w;
+            const y = h - 2 - (Math.min(cap, Math.max(0, v)) / cap) * (h - 4);
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+        el.setAttribute('points', pts.join(' '));
+    }
+
+    window.openStorageModal = function() {
+        const m = document.getElementById('storageDetailsModal');
+        if (!m) return;
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        loadStorageDetails();
+    };
+    window.closeStorageModal = function() {
+        const m = document.getElementById('storageDetailsModal');
+        if (!m) return;
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+    };
+    window.loadStorageDetails = async function() {
+        const body = document.getElementById('storageModalBody');
+        if (!body) return;
+        body.innerHTML = '<div class="skeleton-bar h-16 w-full"></div><div class="skeleton-bar h-16 w-full"></div>';
+        try {
+            const r = await fetch('/api/nas/storage-details?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+            const d = await r.json();
+            if (!d.success) {
+                body.innerHTML = '<div class="text-rose-300 text-center py-6">Could not load storage details.</div>';
+                return;
+            }
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            const updEl = document.getElementById('storageModalUpdatedAt');
+            if (updEl && d.updated_at) updEl.textContent = d.updated_at;
+
+            let parts = [];
+            const mounts = Array.isArray(d.mounts) ? d.mounts : [];
+            const mHtml = mounts.map(m => {
+                const barCls = m.percent >= 85 ? 'bg-rose-400' : (m.percent >= 65 ? 'bg-amber-400' : 'bg-emerald-400');
+                return `
+                    <div class="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="font-bold text-white truncate">${escH(m.mountpoint)}</span>
+                                <span class="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px]">${escH(m.fstype)}</span>
+                            </div>
+                            <span class="text-slate-200 shrink-0">${m.used_gb} / ${m.total_gb} GB (${m.percent}%)</span>
+                        </div>
+                        <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div class="h-full rounded-full ${barCls}" style="width:${Math.min(100, m.percent)}%;"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                            <span class="truncate">${escH(m.device)}</span>
+                            <span class="shrink-0 text-emerald-300/90">${m.free_gb} GB Free</span>
+                        </div>
+                    </div>`;
+            }).join('');
+            parts.push(`
+                <div class="space-y-2">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mounted Filesystems (${mounts.length})</div>
+                    <div class="space-y-2">${mHtml || '<div class="text-slate-400">No filesystems found.</div>'}</div>
+                </div>`);
+
+            const disks = Array.isArray(d.disks) ? d.disks : [];
+            if (disks.length > 0) {
+                const dHtml = disks.map(dk => {
+                    const smBadge = dk.smart_status
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono border ${dk.smart_status === 'PASSED' ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' : 'bg-rose-500/20 text-rose-200 border-rose-400/35'}">SMART ${dk.smart_status}</span>`
+                        : '';
+                    const tmpBadge = dk.temp_c !== null && dk.temp_c !== undefined
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-amber-200">${dk.temp_c}&deg;C</span>`
+                        : '';
+                    return `
+                        <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${dk.media === 'SSD' ? 'bg-sky-500/20 text-sky-200' : 'bg-amber-500/20 text-amber-200'}">${escH(dk.media)}</span>
+                                <span class="text-white font-semibold truncate">${escH(dk.model)}</span>
+                                <span class="text-slate-400 text-[10px]">${escH(dk.device)}</span>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <span class="text-slate-300">${escH(dk.size)}</span>
+                                ${tmpBadge}${smBadge}
+                            </div>
+                        </div>`;
+                }).join('');
+                parts.push(`
+                    <div class="space-y-2">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Physical Drives (${disks.length})</div>
+                        <div class="space-y-1.5">${dHtml}</div>
+                    </div>`);
+            }
+
+            parts.push(`
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Largest Folders in NAS</span>
+                        <button type="button" id="btnScanTopFolders" onclick="scanStorageTopFolders()" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/35 flex items-center gap-1.5">
+                            <i class="bi bi-pie-chart-fill"></i><span>Analyze Space</span>
+                        </button>
+                    </div>
+                    <div id="topFoldersWrap" class="px-3 py-2.5 rounded-xl bg-black/25 border border-white/10 text-slate-400 text-[11px]">
+                        Click <b>Analyze Space</b> to calculate the largest folders under <code class="text-slate-200">${escH(d.base_dir)}</code>.
+                    </div>
+                </div>`);
+
+            body.innerHTML = parts.join('');
+        } catch (err) {
+            body.innerHTML = '<div class="text-rose-300 text-center py-6">Network error loading storage details.</div>';
+        }
+    };
+
+    window.scanStorageTopFolders = async function() {
+        const btn = document.getElementById('btnScanTopFolders');
+        const wrap = document.getElementById('topFoldersWrap');
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i><span>Scanning...</span>'; }
+        if (wrap) wrap.innerHTML = '<div class="skeleton-bar h-8 w-full mb-1.5"></div><div class="skeleton-bar h-8 w-5/6"></div>';
+        try {
+            const r = await fetch('/api/nas/storage-top-folders?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+            const d = await r.json();
+            if (!d.success || !Array.isArray(d.folders) || d.folders.length === 0) {
+                if (wrap) wrap.innerHTML = '<div class="text-slate-400">No subfolders found.</div>';
+                return;
+            }
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            const maxB = Math.max(1, ...d.folders.map(f => Number(f.bytes) || 0));
+            if (wrap) {
+                wrap.innerHTML = `<div class="space-y-2">${d.folders.map(f => {
+                    const pct = Math.max(3, Math.round(((Number(f.bytes) || 0) / maxB) * 100));
+                    return `
+                        <div class="space-y-0.5">
+                            <div class="flex items-center justify-between gap-2 font-mono text-[11px]">
+                                <span class="text-slate-200 truncate"><i class="bi bi-folder-fill text-amber-300 mr-1.5"></i>${escH(f.name)}</span>
+                                <span class="text-indigo-200 shrink-0">${fmtBytes(f.bytes)}</span>
+                            </div>
+                            <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                <div class="h-full rounded-full bg-indigo-400" style="width:${pct}%;"></div>
+                            </div>
+                        </div>`;
+                }).join('')}</div>`;
+            }
+        } catch (err) {
+            if (wrap) wrap.innerHTML = '<div class="text-rose-300">Failed to scan folders.</div>';
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-pie-chart-fill"></i><span>Re-Scan</span>'; }
+        }
+    };
+
+    window.openNetworkModal = function() {
+        const m = document.getElementById('networkDetailsModal');
+        if (!m) return;
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        loadNetworkDetails();
+    };
+    window.closeNetworkModal = function() {
+        const m = document.getElementById('networkDetailsModal');
+        if (!m) return;
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+    };
+    window.copyNetVal = function(val) {
+        if (!val) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(val).then(() => showPortalToast(`Copied: ${val}`)).catch(() => {});
+        }
+    };
+    window.loadNetworkDetails = async function() {
+        const body = document.getElementById('netModalBody');
+        if (!body) return;
+        body.innerHTML = '<div class="skeleton-bar h-14 w-full"></div><div class="skeleton-bar h-20 w-full"></div>';
+        try {
+            const r = await fetch('/api/nas/network-details?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+            const d = await r.json();
+            if (!d.success) {
+                body.innerHTML = '<div class="text-rose-300 text-center py-6">Could not load network details.</div>';
+                return;
+            }
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            const hostEl = document.getElementById('netModalHostname');
+            if (hostEl && d.hostname) { hostEl.textContent = d.hostname; hostEl.classList.remove('hidden'); }
+            const updEl = document.getElementById('netModalUpdatedAt');
+            if (updEl && d.updated_at) updEl.textContent = d.updated_at;
+
+            let htmlParts = [];
+
+            // 1. Quick Connect Endpoints
+            if (Array.isArray(d.quick_connect) && d.quick_connect.length > 0) {
+                const qcCards = d.quick_connect.map(q => {
+                    const accent = q.kind === 'vpn' ? 'text-teal-300' : (q.kind === 'smb' ? 'text-amber-300' : 'text-sky-300');
+                    const safeVal = escH(q.value).replace(/'/g, "\\'");
+                    return `
+                        <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2 min-w-0">
+                            <div class="min-w-0">
+                                <div class="text-[10px] uppercase font-semibold text-slate-400">${escH(q.label)}</div>
+                                <div class="font-mono text-[11px] ${accent} truncate" title="${escH(q.value)}">${escH(q.value)}</div>
+                            </div>
+                            <button type="button" onclick="copyNetVal('${safeVal}')" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] shrink-0" title="Copy">
+                                <i class="bi bi-clipboard"></i>
+                            </button>
+                        </div>`;
+                }).join('');
+                htmlParts.push(`
+                    <div class="space-y-2">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Quick Connect</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${qcCards}</div>
+                    </div>`);
+            }
+
+            // 2. Physical & VPN Interfaces
+            const ifaces = Array.isArray(d.interfaces) ? d.interfaces : [];
+            const ifHtml = ifaces.length === 0
+                ? '<div class="text-slate-400 py-3">No active network interfaces detected.</div>'
+                : ifaces.map(iface => {
+                    const statusCls = iface.is_up ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' : 'bg-slate-500/20 text-slate-300 border-white/10';
+                    const spdTxt = iface.speed_mbps > 0 ? ` · ${iface.speed_mbps} Mbps` : '';
+                    const warnHtml = iface.warning
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/20 text-amber-200 border border-amber-400/35"><i class="bi bi-exclamation-triangle mr-1"></i>${escH(iface.warning)}</span>`
+                        : '';
+                    const safeIp = escH(iface.ipv4 || '').replace(/'/g, "\\'");
+                    return `
+                        <div class="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <span class="font-mono font-bold text-white">${escH(iface.name)}</span>
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white/10 text-slate-200">${escH(iface.kind)}</span>
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border ${statusCls}">${iface.is_up ? 'UP' : 'DOWN'}${spdTxt}</span>
+                                </div>
+                                ${warnHtml}
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-slate-300">
+                                <div class="flex items-center gap-3">
+                                    <span>IP: <b class="text-sky-200">${escH(iface.ipv4 || '—')}</b>${iface.ipv4 ? ` <button type="button" onclick="copyNetVal('${safeIp}')" class="text-slate-400 hover:text-white" title="Copy IP"><i class="bi bi-clipboard text-[10px]"></i></button>` : ''}</span>
+                                    ${iface.mac ? `<span class="text-slate-400">MAC: ${escH(iface.mac)}</span>` : ''}
+                                </div>
+                                <div class="text-slate-400">&uarr; ${fmtBytes(iface.bytes_sent)} &middot; &darr; ${fmtBytes(iface.bytes_recv)}</div>
+                            </div>
+                        </div>`;
+                }).join('');
+            htmlParts.push(`
+                <div class="space-y-2">
+                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Network Interfaces (${ifaces.length})</div>
+                    <div class="space-y-2">${ifHtml}</div>
+                </div>`);
+
+            // 3. Connected SMB Clients (shown when Samba is active)
+            if (d.smb_available) {
+                const clients = Array.isArray(d.smb_clients) ? d.smb_clients : [];
+                const cliHtml = clients.length === 0
+                    ? '<div class="px-3 py-2.5 rounded-xl bg-black/25 border border-white/10 text-slate-400 text-[11px]">No active SMB clients connected right now.</div>'
+                    : `<div class="space-y-1.5">${clients.map(c => `
+                        <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2 font-mono text-[11px]">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                                <span class="text-white font-semibold">${escH(c.username)}</span>
+                                <span class="text-slate-400 truncate">${escH(c.ip)}</span>
+                            </div>
+                            <span class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 text-[10px] shrink-0">${escH(c.protocol)}</span>
+                        </div>`).join('')}</div>`;
+                htmlParts.push(`
+                    <div class="space-y-2">
+                        <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Connected SMB Clients (${clients.length})</div>
+                        ${cliHtml}
+                    </div>`);
+            }
+
+            body.innerHTML = htmlParts.join('');
+        } catch (err) {
+            body.innerHTML = '<div class="text-rose-300 text-center py-6">Network error loading details.</div>';
+        }
+    };
+
+    let _topProcSort = 'cpu';
+    window.openTopProcessesModal = function(sortBy) {
+        _topProcSort = sortBy || 'cpu';
+        const m = document.getElementById('topProcessesModal');
+        if (!m) return;
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        loadTopProcesses(_topProcSort);
+    };
+    window.closeTopProcessesModal = function() {
+        const m = document.getElementById('topProcessesModal');
+        if (!m) return;
+        m.classList.add('hidden');
+        m.classList.remove('flex');
+    };
+    window.loadTopProcesses = async function(sortBy) {
+        if (sortBy) _topProcSort = sortBy;
+        const bCpu = document.getElementById('btnSortCpu');
+        const bRam = document.getElementById('btnSortRam');
+        if (bCpu && bRam) {
+            const isCpu = _topProcSort === 'cpu';
+            bCpu.className = isCpu ? 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/35' : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 text-slate-300 border border-white/10';
+            bRam.className = !isCpu ? 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/35' : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 text-slate-300 border border-white/10';
+        }
+        const tbody = document.getElementById('topProcBody');
+        if (!tbody) return;
+        try {
+            const r = await fetch(`/api/nas/top-processes?sort=${encodeURIComponent(_topProcSort)}&t=` + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
+            const d = await r.json();
+            if (!d.success || !Array.isArray(d.processes)) {
+                tbody.innerHTML = '<tr><td colspan="5" class="py-5 text-center text-rose-300">Could not load process list.</td></tr>';
+                return;
+            }
+            const updEl = document.getElementById('topProcUpdatedAt');
+            if (updEl && d.updated_at) updEl.textContent = d.updated_at;
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            tbody.innerHTML = d.processes.map(p => `
+                <tr class="hover:bg-white/5">
+                    <td class="py-1.5 px-2 text-slate-400">${p.pid}</td>
+                    <td class="py-1.5 px-2 text-white font-semibold truncate max-w-[200px]">${escH(p.name)}</td>
+                    <td class="py-1.5 px-2 text-slate-300">${escH(p.user)}</td>
+                    <td class="py-1.5 px-2 text-right ${p.cpu_pct >= 50 ? 'text-amber-300 font-bold' : 'text-sky-300'}">${p.cpu_pct.toFixed(1)}%</td>
+                    <td class="py-1.5 px-2 text-right text-emerald-300">${p.mem_mb.toFixed(1)} MB</td>
+                </tr>`).join('');
+        } catch (err) {
+            tbody.innerHTML = '<tr><td colspan="5" class="py-5 text-center text-rose-300">Network error loading processes.</td></tr>';
+        }
+    };
+
     async function pollTelemetry() {
         try {
             const res = await fetch('/api/nas/telemetry?t=' + Date.now(), { cache: 'no-store' });
@@ -455,8 +889,21 @@ if (pwForm) {
 
             // CPU
             setRing('ringCpu', d.cpu.percent, '#f97316');
+            pushHist(_histCpu, d.cpu.percent);
+            renderSparkline('sparkCpu', _histCpu, 96, 36, 100);
             const cpuVal = document.getElementById('valCpuPct');
             if (cpuVal) cpuVal.textContent = d.cpu.percent.toFixed(1) + '%';
+            const tempBadge = document.getElementById('badgeCpuTemp');
+            if (tempBadge && d.cpu.temp !== null && d.cpu.temp !== undefined) {
+                const tv = Number(d.cpu.temp);
+                tempBadge.classList.remove('hidden');
+                tempBadge.textContent = `${tv.toFixed(0)}\u00B0C`;
+                tempBadge.className = tv >= 80
+                    ? 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-rose-500/25 text-rose-200 border border-rose-400/40'
+                    : (tv >= 65
+                        ? 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                        : 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30');
+            }
             const cpuParts = [`${d.cpu.physical_cores}P/${d.cpu.logical_cores}L`];
             if (d.cpu.temp !== null && d.cpu.temp !== undefined) cpuParts.push(`${d.cpu.temp}\u00B0C`);
             if (d.cpu.load_1m !== null && d.cpu.load_1m !== undefined) cpuParts.push(`Load ${d.cpu.load_1m.toFixed(2)}`);
@@ -465,6 +912,8 @@ if (pwForm) {
 
             // RAM
             setRing('ringRam', d.ram.percent, '#22c55e');
+            pushHist(_histRam, d.ram.percent);
+            renderSparkline('sparkRam', _histRam, 96, 36, 100);
             const ramVal = document.getElementById('valRamPct');
             if (ramVal) ramVal.textContent = d.ram.percent.toFixed(1) + '%';
             const metaRam = document.getElementById('metaRam');
@@ -508,6 +957,11 @@ if (pwForm) {
             // Network
             const upBps = d.network.up_bps || 0;
             const downBps = d.network.down_bps || 0;
+            pushHist(_histNetUp, upBps);
+            pushHist(_histNetDown, downBps);
+            const histNetMax = Math.max(1024 * 64, ..._histNetUp, ..._histNetDown);
+            renderSparkline('sparkNetDown', _histNetDown, 180, 24, histNetMax);
+            renderSparkline('sparkNetUp', _histNetUp, 180, 24, histNetMax);
             const maxRef = Math.max(1024 * 1024, upBps, downBps);
             const upBar = document.getElementById('barNetUp');
             const dnBar = document.getElementById('barNetDown');
@@ -550,6 +1004,19 @@ if (pwForm) {
             if (trashEl) trashEl.textContent = d.services.trash_count;
             const upEl = document.getElementById('metaUptime');
             if (upEl) upEl.textContent = `Uptime: ${d.services.uptime}`;
+
+            // Power / Battery (auto-shown on laptop/UPS)
+            const pwrRow = document.getElementById('svcPowerRow');
+            const pwrState = document.getElementById('svcPowerState');
+            if (pwrRow && pwrState && d.power) {
+                pwrRow.classList.remove('hidden');
+                const onAc = d.power.ac_online !== false;
+                const pctTxt = (d.power.battery_pct !== null && d.power.battery_pct !== undefined) ? `${d.power.battery_pct}%` : '';
+                const dotCls = onAc ? 'bg-emerald-400' : ((d.power.battery_pct ?? 100) <= 20 ? 'bg-rose-400' : 'bg-amber-400');
+                const txtCls = onAc ? 'text-emerald-300' : ((d.power.battery_pct ?? 100) <= 20 ? 'text-rose-300' : 'text-amber-300');
+                pwrState.className = `inline-flex items-center gap-1.5 font-mono text-[11px] ${txtCls}`;
+                pwrState.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>${onAc ? 'AC' : 'Battery'}${pctTxt ? ' · ' + pctTxt : ''}`;
+            }
 
             // Firewall
             const fw = d.firewall || { active: false, label: 'Disabled', detail: 'Unknown' };
