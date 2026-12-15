@@ -63,17 +63,14 @@
                     <i class="bi bi-hdd-network-fill text-amber-400"></i>
                     <span>Samba Share Manager</span>
                 </h1>
-                <p class="text-xs text-slate-400 mt-0.5">Configure SMB shares synced with your Department Access Matrix, validate with <span class="font-mono">testparm</span>, and apply safely to <span class="font-mono">/etc/samba/smb.conf</span>.</p>
+                <p class="text-xs text-slate-400 mt-0.5">SMB shares, users, and Access Matrix changes automatically sync to <span class="font-mono">/etc/samba/smb.conf</span>.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-emerald-500/15 text-emerald-200 border border-emerald-400/30">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Auto-Sync Active</span>
+                </span>
                 <button type="button" onclick="openSmbShareModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition-colors flex items-center gap-1.5">
                     <i class="bi bi-folder-plus"></i><span>Add Share</span>
-                </button>
-                <button type="button" onclick="validateSmbConfig()" class="px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 transition-colors flex items-center gap-1.5">
-                    <i class="bi bi-check2-circle"></i><span>Validate</span>
-                </button>
-                <button type="button" id="btnApplySamba" onclick="applySmbConfigAction()" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1.5">
-                    <i class="bi bi-cloud-check-fill"></i><span>Apply &amp; Reload</span>
                 </button>
             </div>
         </div>
@@ -152,7 +149,15 @@
                     <button type="button" id="cfgModeManaged" onclick="setCfgViewMode('managed')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/35">Managed Block</button>
                     <button type="button" id="cfgModeLive" onclick="setCfgViewMode('live')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10">Live /etc/samba/smb.conf</button>
                 </div>
-                <button type="button" onclick="copySmbPreview()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10"><i class="bi bi-clipboard mr-1"></i>Copy Config</button>
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onclick="validateSmbConfig()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 transition-colors flex items-center gap-1.5">
+                        <i class="bi bi-check2-circle"></i><span>Validate</span>
+                    </button>
+                    <button type="button" id="btnApplySamba" onclick="applySmbConfigAction()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors flex items-center gap-1.5">
+                        <i class="bi bi-cloud-check-fill"></i><span>Force Apply &amp; Reload</span>
+                    </button>
+                    <button type="button" onclick="copySmbPreview()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10"><i class="bi bi-clipboard mr-1"></i>Copy Config</button>
+                </div>
             </div>
             <pre id="smbConfigPreview" class="p-4 rounded-xl bg-black/50 border border-white/10 text-xs font-mono text-emerald-300 overflow-x-auto max-h-[420px] leading-relaxed"></pre>
         </section>
