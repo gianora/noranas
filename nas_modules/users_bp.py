@@ -1148,7 +1148,7 @@ def api_user_item(user_id):
     if updated.get("sync_samba") and platform.system() == "Linux" and shutil.which("smbpasswd"):
         sres = sync_samba_user(updated["username"], password=new_pw if new_pw else None, enabled=bool(updated.get("is_active")))
         samba_note = sres.get("message", "")
-    smb_ok, smb_msg = _auto_apply_samba_if_ready()
+    smb_ok, smb_msg = _auto_apply_samba_if_ready(force_restart=True)
     updated.pop("password_hash", None)
     return jsonify({"success": True, "user": updated, "samba_sync": samba_note, "samba_applied": smb_ok, "samba_message": smb_msg})
 
@@ -1253,7 +1253,7 @@ def api_set_permission():
             target=f"share:{share_id}",
             details=f"{subject_type}:{subject_id} -> {access_level}",
         )
-        smb_ok, smb_msg = _auto_apply_samba_if_ready()
+        smb_ok, smb_msg = _auto_apply_samba_if_ready(force_restart=True)
         return jsonify({"success": True, "message": "Permission saved.", "samba_applied": smb_ok, "samba_message": smb_msg})
     except (ValueError, TypeError) as e:
         return jsonify({"success": False, "message": str(e)}), 400

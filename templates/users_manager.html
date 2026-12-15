@@ -734,6 +734,7 @@ window.openUserModal = function(userId = null) {
         pwEl.required = true;
         pwEl.placeholder = 'Min. 4 characters';
         document.getElementById('umCanDownload').checked = true;
+        document.getElementById('umSyncSamba').checked = ('{{ os_name }}' === 'Linux');
         activeChk.checked = true;
         activeChk.disabled = false;
         if (activeLbl) activeLbl.classList.remove('opacity-50');
