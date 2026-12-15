@@ -13,7 +13,6 @@ from flask import Flask, send_from_directory, render_template, render_template_s
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 from waitress import serve
-from PIL import Image
 from functools import wraps
 import zipfile
 import stat
@@ -10847,11 +10846,16 @@ def extract_file():
     return redirect(url_for("list_files", req_path=current_path_rel))
 
 def run_server():
-    logging.info(f"Server is running at http://{host}:{port}")
-    serve(app, host=host, port=port, threads=16)
+    try:
+        worker_threads = max(2, int(os.environ.get("NORANAS_THREADS", "8")))
+    except ValueError:
+        worker_threads = 8
+    logging.info(f"Server is running at http://{host}:{port} (threads={worker_threads})")
+    serve(app, host=host, port=port, threads=worker_threads)
 
 def create_tray_icon():
     from pystray import Icon, MenuItem, Menu
+    from PIL import Image
     image = None
     icon_path = get_resource_path("icon.ico")
     if os.path.exists(icon_path):
@@ -13030,9 +13034,9 @@ if "unittest" not in sys.modules and "pytest" not in sys.modules:
 
 if __name__ == "__main__":
     start_telegram_bot_poller()
-    server_thread = threading.Thread(target=run_server, daemon=True)
-    server_thread.start()
     if platform.system() == "Windows":
+        server_thread = threading.Thread(target=run_server, daemon=True)
+        server_thread.start()
         create_tray_icon()
     else:
-        server_thread.join()
+        run_server()

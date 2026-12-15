@@ -349,6 +349,8 @@ ExecStart=${INSTALL_DIR}/.venv/bin/python ${INSTALL_DIR}/app.py
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1
+Environment=MALLOC_ARENA_MAX=2
+Environment=NORANAS_THREADS=8
 
 [Install]
 WantedBy=multi-user.target

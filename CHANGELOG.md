@@ -4,6 +4,15 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ---
 
+## [3.1.1] - 2026-12-16
+### Optimasi Pemakaian Memori Linux (~40 MB Idle)
+* **Lazy-Import `Pillow` (`app.py`)**: Memindahkan `from PIL import Image` keluar dari startup utama ke fungsi `create_tray_icon()` (Windows) serta endpoint thumbnail/wallpaper yang membutuhkannya.
+* **Penyesuaian Worker Thread Waitress (`NORANAS_THREADS`)**: Menurunkan default Waitress worker threads dari `16` menjadi `8` (dapat disesuaikan melalui environment variable `NORANAS_THREADS`) dan menjalankan `run_server()` langsung di *main thread* pada Linux headless tanpa wrapper thread tambahan (menurunkan jumlah thread aktif dari `21` ke `12`).
+* **Optimasi Allocator Linux di `install.sh`**: Menambahkan `Environment=MALLOC_ARENA_MAX=2` dan `Environment=NORANAS_THREADS=8` pada unit systemd `noranas.service`, menekan pemakaian memori idle Linux terukur ke ~40 MB (`systemd` cgroup).
+* **Dokumentasi & `.gitignore`**: Memperbarui angka footprint memori terukur di `README.md` dan mengabaikan direktori lokal `web-dashboard/` di `.gitignore`.
+
+---
+
 ## [3.1.0] - 2026-12-15
 ### Offline Assets, Portal Metric Modals, Active Sessions & Samba UX
 * **Offline-Ready Local Vendor Assets (`/static/vendor/`)**: Mengganti seluruh referensi CDN Tailwind CSS dan Bootstrap Icons di `base_portal.html` serta semua halaman inline `app.py` (Login, File Station, Share Download, Guest Upload) dengan `tailwind.min.css` dan font Bootstrap Icons lokal agar berjalan penuh tanpa internet di jaringan LAN.
