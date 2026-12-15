@@ -46,5 +46,5 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# Local Landing Page Draft
-web-dashboard/
+# Large local promo video renders (keep repo lightweight)
+web-dashboard/*.mp4
