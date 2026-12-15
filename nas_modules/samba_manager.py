@@ -11,8 +11,8 @@ import psutil
 
 from nas_modules.database import get_effective_shares_for_user
 
-MANAGED_BEGIN = "# BEGIN WAN-FILE-STATION MANAGED SHARES"
-MANAGED_END = "# END WAN-FILE-STATION MANAGED SHARES"
+MANAGED_BEGIN = "# BEGIN NoraNAS MANAGED SHARES"
+MANAGED_END = "# END NoraNAS MANAGED SHARES"
 DEFAULT_SMB_CONF = "/etc/samba/smb.conf"
 
 SAFE_USERNAME_RE = re.compile(r"^[a-z][a-z0-9._-]{1,31}$")
