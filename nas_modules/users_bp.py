@@ -1234,6 +1234,11 @@ def api_shares():
 @admin_required
 def api_share_item(share_id):
     if request.method == "DELETE":
+        existing = next((s for s in list_shares() if s.get("id") == share_id), None)
+        if not existing:
+            return jsonify({"success": False, "message": "Share not found."}), 404
+        if not (existing.get("path") or "").strip("/"):
+            return jsonify({"success": False, "message": "Default Shared Root cannot be deleted."}), 400
         if delete_share(share_id):
             _RUNTIME_HOOKS["invalidate_search"]()
             _RUNTIME_HOOKS["log_audit"]("SHARE_DELETE", target=f"share:{share_id}", details="Share entry removed (files preserved)")

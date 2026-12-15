@@ -595,8 +595,9 @@ function renderShares() {
                 <p class="text-[11px] text-slate-500 truncate">${esc(s.description || '')}</p>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
+                ${(!s.path || s.path === '') ? '<span class="text-[10px] font-mono px-2 py-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">Default</span>' : ''}
                 <button type="button" onclick="openShareEditModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Edit shared folder"><i class="bi bi-pencil mr-1"></i>Edit</button>
-                <button type="button" onclick="removeShare(${s.id}, '${esc(s.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share mapping (keeps files)"><i class="bi bi-trash"></i></button>
+                ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeShare(${s.id}, '${esc(s.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share mapping (keeps files)"><i class="bi bi-trash"></i></button>`}
             </div>
         </div>`;
     }).join('');
