@@ -65,10 +65,27 @@ def _is_root_admin_session(user=None):
 
 
 def _visible_users_for_viewer(users, viewer=None):
-    """Hide built-in root 'admin' account from secondary admin accounts."""
-    if _is_root_admin_session(viewer):
+    """Root 'admin' sees everyone; delegated admins only see standard users and themselves."""
+    v = viewer if viewer is not None else get_current_user()
+    if _is_root_admin_session(v):
         return list(users or [])
-    return [u for u in (users or []) if str(u.get("username") or "").strip().lower() != "admin"]
+    v_id = v.get("id") if v else None
+    return [
+        u for u in (users or [])
+        if (str(u.get("role") or "").strip().lower() != "admin") or (v_id is not None and u.get("id") == v_id)
+    ]
+
+
+def _can_manage_target_user(target_u, viewer=None):
+    """Return True if viewer is allowed to manage target_u (root admin manages all; delegated admins cannot touch other admins)."""
+    if not target_u:
+        return False
+    v = viewer if viewer is not None else get_current_user()
+    if _is_root_admin_session(v):
+        return True
+    if str(target_u.get("role") or "").strip().lower() != "admin":
+        return True
+    return bool(v and v.get("id") == target_u.get("id"))
 
 _RUNTIME_HOOKS = {
     "get_directory": lambda: os.path.abspath("shared_files"),
@@ -928,8 +945,8 @@ def api_samba_sync_user():
     u = get_user_by_username(username)
     if not u:
         return jsonify({"success": False, "message": "User not found in NAS database."}), 404
-    if username == "admin" and not _is_root_admin_session():
-        return jsonify({"success": False, "message": "Only the root admin account can manage the root admin account."}), 403
+    if not _can_manage_target_user(u):
+        return jsonify({"success": False, "message": "Only the root admin account can manage other administrator accounts."}), 403
     res = sync_samba_user(username, password=password if password else None, enabled=enabled)
     if res.get("success"):
         update_user(u["id"], sync_samba=True)
@@ -943,9 +960,9 @@ def api_samba_sync_user():
 def api_samba_remove_user():
     data = request.get_json(silent=True) or {}
     username = str(data.get("username") or "").strip().lower()
-    if username == "admin" and not _is_root_admin_session():
-        return jsonify({"success": False, "message": "Only the root admin account can manage the root admin account."}), 403
     u = get_user_by_username(username)
+    if (username == "admin" and not _is_root_admin_session()) or (u and not _can_manage_target_user(u)):
+        return jsonify({"success": False, "message": "Only the root admin account can manage other administrator accounts."}), 403
     res = remove_samba_user(username)
     if res.get("success"):
         if u:
@@ -1128,8 +1145,8 @@ def api_user_item(user_id):
     target_u = get_user_by_id(user_id)
     if not target_u:
         return jsonify({"success": False, "message": "User not found."}), 404
-    if target_u["username"].lower() == "admin" and not _is_root_admin_session():
-        return jsonify({"success": False, "message": "Only the root admin account can view or modify the root admin account."}), 403
+    if not _can_manage_target_user(target_u):
+        return jsonify({"success": False, "message": "Only the root admin account can view or modify other administrator accounts."}), 403
 
     if request.method == "DELETE":
         if target_u["username"].lower() == "admin":
