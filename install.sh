@@ -7,14 +7,23 @@
 # ==============================================================================
 set -euo pipefail
 
-REPO_URL="${NORANAS_REPO_URL:-https://github.com/gianora/noranas.git}"
+REPO_URL="${NORANAS_REPO_URL:-https://github.com/gianora/noranas}"
 BRANCH="${NORANAS_BRANCH:-main}"
+VERSION="${NORANAS_VERSION:-}"
 INSTALL_DIR="${NORANAS_INSTALL_DIR:-/opt/noranas}"
 NAS_DIR="${NORANAS_NAS_DIR:-/srv/nas}"
 APP_PORT="${NORANAS_PORT:-5000}"
 SERVICE_NAME="noranas"
 NON_INTERACTIVE=0
 DO_UNINSTALL=0
+TMP_WORK=""
+
+cleanup_tmp() {
+    if [[ -n "${TMP_WORK:-}" && -d "$TMP_WORK" ]]; then
+        rm -rf "$TMP_WORK"
+    fi
+}
+trap cleanup_tmp EXIT
 
 # Colors
 C_RESET="\033[0m"
@@ -40,6 +49,7 @@ while [[ $# -gt 0 ]]; do
         --install-dir)   INSTALL_DIR="${2:?Missing install directory}"; shift 2 ;;
         --repo)          REPO_URL="${2:?Missing repo URL}"; shift 2 ;;
         --branch)        BRANCH="${2:?Missing branch}"; shift 2 ;;
+        --version)       VERSION="${2:?Missing release tag}"; shift 2 ;;
         -h|--help)
             cat <<EOF
 NoraNAS Installer (Ubuntu / Debian)
@@ -51,8 +61,9 @@ Options:
   --dir <path>          NAS storage root directory (default: /srv/nas)
   --port <port>         Web UI port (default: 5000)
   --install-dir <path>  Application directory (default: /opt/noranas)
-  --repo <url>          Git repository URL
-  --branch <name>       Git branch (default: main)
+  --repo <url>          GitHub repository URL
+  --version <tag>       Specific release tag to install (e.g. v3.1.6)
+  --branch <name>       Branch fallback when not installing a release (default: main)
   -y, --yes             Non-interactive mode (uses defaults or env vars)
   --uninstall           Remove service, sudoers, and app files (keeps NAS data safe)
 EOF
@@ -216,9 +227,9 @@ fi
 # ==============================================================================
 # STEP 1: SYSTEM DEPENDENCIES
 # ==============================================================================
-info "Installing required system packages (python3, venv, git, curl)..."
+info "Installing required system packages (python3, venv, curl, tar)..."
 $SUDO apt-get update -qq
-PKGS=(python3 python3-venv python3-pip git curl ca-certificates)
+PKGS=(python3 python3-venv python3-pip curl ca-certificates tar)
 if [[ "$INSTALL_SAMBA" -eq 1 ]]; then
     PKGS+=(samba samba-common-bin)
 fi
@@ -226,29 +237,110 @@ DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "${PKGS[@]}"
 ok "System packages ready."
 
 # ==============================================================================
-# STEP 2: CLONE OR UPDATE APPLICATION
+# STEP 2: DOWNLOAD CLEAN RUNTIME FILES (NO GIT CLONE, NO REPO CLUTTER)
 # ==============================================================================
+REPO_BASE="${REPO_URL%.git}"
+REPO_BASE="${REPO_BASE%/}"
+
+resolve_latest_release_tag() {
+    local base_url="$1"
+    local eff_url tag
+    eff_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${base_url}/releases/latest" 2>/dev/null || true)"
+    tag="${eff_url##*/}"
+    if [[ "$eff_url" == *"/releases/tag/"* && -n "$tag" && "$tag" != "latest" ]]; then
+        printf "%s" "$tag"
+    fi
+}
+
+copy_runtime_files() {
+    local src_dir="$1"
+    local dst_dir="$2"
+    $SUDO mkdir -p "$dst_dir"
+    for f in app.py requirements.txt install.sh image.jpg LICENSE; do
+        if [[ -f "${src_dir}/${f}" ]]; then
+            $SUDO cp -f "${src_dir}/${f}" "${dst_dir}/${f}"
+        fi
+    done
+    for d in nas_modules templates static; do
+        if [[ -d "${src_dir}/${d}" ]]; then
+            $SUDO rm -rf "${dst_dir}/${d}"
+            $SUDO cp -a "${src_dir}/${d}" "${dst_dir}/${d}"
+            $SUDO find "${dst_dir}/${d}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+        fi
+    done
+    if [[ -f "${dst_dir}/install.sh" ]]; then
+        $SUDO chmod +x "${dst_dir}/install.sh"
+    fi
+}
+
 SCRIPT_DIR=""
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fi
 
-if [[ -d "${INSTALL_DIR}/.git" ]]; then
-    info "Updating existing installation in ${INSTALL_DIR}..."
-    $SUDO git -C "$INSTALL_DIR" pull --ff-only origin "$BRANCH" || warn "Git pull skipped (local modifications present)."
-elif [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/app.py" && "$SCRIPT_DIR" != "$INSTALL_DIR" ]]; then
-    info "Copying local repository from ${SCRIPT_DIR} to ${INSTALL_DIR}..."
-    $SUDO mkdir -p "$INSTALL_DIR"
-    $SUDO cp -a "${SCRIPT_DIR}/." "$INSTALL_DIR/"
-elif [[ "$SCRIPT_DIR" == "$INSTALL_DIR" ]]; then
+if [[ -n "$SCRIPT_DIR" && "$SCRIPT_DIR" == "$INSTALL_DIR" && -f "${INSTALL_DIR}/app.py" ]]; then
     info "Installing in-place at ${INSTALL_DIR}."
+elif [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/app.py" ]]; then
+    info "Copying clean runtime files from ${SCRIPT_DIR} to ${INSTALL_DIR}..."
+    copy_runtime_files "$SCRIPT_DIR" "$INSTALL_DIR"
 else
-    info "Cloning repository into ${INSTALL_DIR}..."
-    $SUDO git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+    if [[ -f "${INSTALL_DIR}/app.py" ]]; then
+        info "Updating existing NoraNAS runtime files in ${INSTALL_DIR} (keeping settings.db & NAS data)..."
+    fi
+
+    TMP_WORK="$(mktemp -d)"
+    ARCHIVE_FILE="${TMP_WORK}/noranas.tar.gz"
+    EXTRACT_DIR="${TMP_WORK}/extract"
+    mkdir -p "$EXTRACT_DIR"
+
+    DOWNLOADED=0
+    TARGET_TAG="$VERSION"
+    if [[ -z "$TARGET_TAG" && "$BRANCH" == "main" ]]; then
+        TARGET_TAG="$(resolve_latest_release_tag "$REPO_BASE")"
+    fi
+
+    if [[ -n "$TARGET_TAG" ]]; then
+        RELEASE_URL="${REPO_BASE}/releases/download/${TARGET_TAG}/noranas-${TARGET_TAG}-linux.tar.gz"
+        info "Downloading NoraNAS ${TARGET_TAG} Linux package..."
+        if curl -fsSL "$RELEASE_URL" -o "$ARCHIVE_FILE"; then
+            DOWNLOADED=1
+        else
+            if [[ -n "$VERSION" ]]; then
+                err "Failed to download release ${VERSION} from ${RELEASE_URL}"
+                exit 1
+            fi
+            warn "Release asset ${TARGET_TAG} unavailable; falling back to clean branch package (${BRANCH})."
+        fi
+    fi
+
+    if [[ "$DOWNLOADED" -eq 0 ]]; then
+        BRANCH_URL="${REPO_BASE}/archive/refs/heads/${BRANCH}.tar.gz"
+        info "Downloading NoraNAS (${BRANCH}) package..."
+        curl -fsSL "$BRANCH_URL" -o "$ARCHIVE_FILE"
+    fi
+
+    tar -xzf "$ARCHIVE_FILE" -C "$EXTRACT_DIR"
+
+    SRC_ROOT="$EXTRACT_DIR"
+    if [[ ! -f "${SRC_ROOT}/app.py" ]]; then
+        FIRST_SUB="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+        if [[ -n "$FIRST_SUB" && -f "${FIRST_SUB}/app.py" ]]; then
+            SRC_ROOT="$FIRST_SUB"
+        fi
+    fi
+
+    if [[ ! -f "${SRC_ROOT}/app.py" ]]; then
+        err "Downloaded archive does not contain app.py."
+        exit 1
+    fi
+
+    copy_runtime_files "$SRC_ROOT" "$INSTALL_DIR"
+    rm -rf "$TMP_WORK"
+    TMP_WORK=""
 fi
 
 $SUDO chown -R "${RUN_USER}:${RUN_GROUP}" "$INSTALL_DIR"
-ok "Application files ready in ${INSTALL_DIR}."
+ok "Clean runtime files ready in ${INSTALL_DIR}."
 
 # ==============================================================================
 # STEP 3: ISOLATED PYTHON VIRTUALENV
@@ -257,8 +349,8 @@ info "Creating isolated Python virtual environment & installing dependencies..."
 if [[ ! -d "${INSTALL_DIR}/.venv" ]]; then
     $SUDO -u "$RUN_USER" python3 -m venv "${INSTALL_DIR}/.venv"
 fi
-$SUDO -u "$RUN_USER" "${INSTALL_DIR}/.venv/bin/pip" install --quiet --upgrade pip
-$SUDO -u "$RUN_USER" "${INSTALL_DIR}/.venv/bin/pip" install --quiet -r "${INSTALL_DIR}/requirements.txt"
+$SUDO -u "$RUN_USER" "${INSTALL_DIR}/.venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check --quiet --upgrade pip
+$SUDO -u "$RUN_USER" "${INSTALL_DIR}/.venv/bin/python" -m pip install --no-cache-dir --disable-pip-version-check --quiet -r "${INSTALL_DIR}/requirements.txt"
 ok "Python dependencies installed."
 
 # ==============================================================================
@@ -357,7 +449,8 @@ WantedBy=multi-user.target
 EOF
 
 $SUDO systemctl daemon-reload
-$SUDO systemctl enable --now "${SERVICE_NAME}"
+$SUDO systemctl enable "${SERVICE_NAME}"
+$SUDO systemctl restart "${SERVICE_NAME}"
 ok "Service ${SERVICE_NAME} started and enabled on boot."
 
 # ==============================================================================

@@ -4,10 +4,65 @@
 #   irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex
 # ==============================================================================
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$RepoUrl     = if ($env:NORANAS_REPO_URL)    { $env:NORANAS_REPO_URL }    else { "https://github.com/gianora/noranas.git" }
-$Branch      = if ($env:NORANAS_BRANCH)      { $env:NORANAS_BRANCH }      else { "main" }
-$DefaultPort = if ($env:NORANAS_PORT)        { $env:NORANAS_PORT }        else { "5000" }
+$RepoUrl     = if ($env:NORANAS_REPO_URL)    { $env:NORANAS_REPO_URL }         else { "https://github.com/gianora/noranas" }
+$RepoBase    = ($RepoUrl -replace "\.git$", "").TrimEnd('/')
+$Branch      = if ($env:NORANAS_BRANCH)      { $env:NORANAS_BRANCH }           else { "main" }
+$Version     = if ($env:NORANAS_VERSION)     { $env:NORANAS_VERSION.Trim() }   else { "" }
+$DefaultPort = if ($env:NORANAS_PORT)        { $env:NORANAS_PORT }             else { "5000" }
+
+$RuntimeFiles = @("app.py", "requirements.txt", "icon.ico", "image.jpg", "LICENSE")
+$RuntimeDirs  = @("nas_modules", "templates", "static")
+
+function Resolve-LatestReleaseTag([string]$baseUrl) {
+    try {
+        $req = [System.Net.HttpWebRequest]::Create("$baseUrl/releases/latest")
+        $req.Method = "HEAD"
+        $req.AllowAutoRedirect = $false
+        $req.Timeout = 10000
+        $req.UserAgent = "NoraNAS-Installer"
+        $resp = $req.GetResponse()
+        $loc = $resp.Headers["Location"]
+        $resp.Close()
+        if ($loc -and ($loc -match "/releases/tag/([^/?#]+)$")) {
+            return $Matches[1]
+        }
+    } catch {
+        try {
+            $resp = $_.Exception.Response
+            if ($resp) {
+                $loc = $resp.Headers["Location"]
+                $resp.Close()
+                if ($loc -and ($loc -match "/releases/tag/([^/?#]+)$")) {
+                    return $Matches[1]
+                }
+            }
+        } catch {}
+    }
+    return $null
+}
+
+function Copy-RuntimeFiles([string]$srcDir, [string]$dstDir) {
+    foreach ($f in $RuntimeFiles) {
+        $srcFile = Join-Path $srcDir $f
+        if (Test-Path $srcFile) {
+            Copy-Item -Path $srcFile -Destination (Join-Path $dstDir $f) -Force
+        }
+    }
+    foreach ($d in $RuntimeDirs) {
+        $srcSub = Join-Path $srcDir $d
+        $dstSub = Join-Path $dstDir $d
+        if (Test-Path $srcSub) {
+            if (Test-Path $dstSub) {
+                Remove-Item -Path $dstSub -Recurse -Force
+            }
+            Copy-Item -Path $srcSub -Destination $dstSub -Recurse -Force
+            Get-ChildItem -Path $dstSub -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
 
 function Write-Info($msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "[ OK ] $msg" -ForegroundColor Green }
@@ -96,43 +151,78 @@ while ($true) {
     Write-Warn "Port must be a number between 1 and 65535."
 }
 
-# 3. Acquire application files (in-place, git clone/pull, or zip download)
+# 3. Acquire clean application runtime files (no git clone, no repo/docs clutter)
 if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 $InstallDir = (Resolve-Path $InstallDir).Path
 
 if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test-Path (Join-Path $InstallDir "app.py"))) {
-    Write-Info "Using local repository in $InstallDir."
-} elseif (Test-Path (Join-Path $InstallDir ".git")) {
-    Write-Info "Updating existing installation in $InstallDir..."
-    git -C $InstallDir pull --ff-only origin $Branch
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warn "Git pull skipped (local modifications present). Continuing with existing files."
-    }
+    Write-Info "Using local application directory at $InstallDir."
+} elseif ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "app.py"))) {
+    Write-Info "Copying runtime files from $ScriptDir to $InstallDir..."
+    Copy-RuntimeFiles -srcDir $ScriptDir -dstDir $InstallDir
 } else {
-    $HasItems = (Get-ChildItem -Path $InstallDir -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
-    if ((Get-Command git -ErrorAction SilentlyContinue) -and (-not $HasItems)) {
-        Write-Info "Cloning repository into $InstallDir..."
-        git clone --depth 1 --branch $Branch $RepoUrl $InstallDir
-        if ($LASTEXITCODE -ne 0) {
-            throw "Git clone failed with exit code $LASTEXITCODE"
+    if (Test-Path (Join-Path $InstallDir "app.py")) {
+        Write-Info "Updating existing NoraNAS runtime files in $InstallDir (keeping settings.db & NAS data)..."
+        try {
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -like "*$InstallDir*app.py*" } |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Milliseconds 300
+        } catch {}
+    }
+
+    $TmpZip = Join-Path $env:TEMP "noranas_download_$PID.zip"
+    $TmpExt = Join-Path $env:TEMP "noranas_extract_$PID"
+    try {
+        $Downloaded = $false
+        $TargetTag = $Version
+        if (-not $TargetTag -and ($Branch -eq "main")) {
+            $TargetTag = Resolve-LatestReleaseTag -baseUrl $RepoBase
         }
-    } else {
-        $ZipUrl = ($RepoUrl -replace "\.git$", "") + "/archive/refs/heads/$Branch.zip"
-        $TmpZip = Join-Path $env:TEMP "noranas_download.zip"
-        $TmpExt = Join-Path $env:TEMP "noranas_extract"
-        Write-Info "Downloading NoraNAS archive into $InstallDir..."
-        Invoke-WebRequest -Uri $ZipUrl -OutFile $TmpZip
+
+        if ($TargetTag) {
+            $ReleaseZipUrl = "$RepoBase/releases/download/$TargetTag/noranas-$TargetTag-windows.zip"
+            Write-Info "Downloading NoraNAS $TargetTag Windows package..."
+            try {
+                Invoke-WebRequest -Uri $ReleaseZipUrl -OutFile $TmpZip -UseBasicParsing
+                $Downloaded = $true
+            } catch {
+                if ($Version) {
+                    throw "Failed to download release $Version from $ReleaseZipUrl"
+                }
+                Write-Warn "Release asset $TargetTag unavailable; falling back to clean branch package ($Branch)."
+            }
+        }
+
+        if (-not $Downloaded) {
+            $BranchZipUrl = "$RepoBase/archive/refs/heads/$Branch.zip"
+            Write-Info "Downloading NoraNAS ($Branch) package..."
+            Invoke-WebRequest -Uri $BranchZipUrl -OutFile $TmpZip -UseBasicParsing
+        }
+
         if (Test-Path $TmpExt) { Remove-Item -Recurse -Force $TmpExt }
         Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
-        $Inner = Get-ChildItem -Path $TmpExt -Directory | Select-Object -First 1
-        Copy-Item -Path (Join-Path $Inner.FullName "*") -Destination $InstallDir -Recurse -Force
+
+        $SrcRoot = $TmpExt
+        if (-not (Test-Path (Join-Path $SrcRoot "app.py"))) {
+            $Inner = Get-ChildItem -Path $TmpExt -Directory | Select-Object -First 1
+            if ($Inner -and (Test-Path (Join-Path $Inner.FullName "app.py"))) {
+                $SrcRoot = $Inner.FullName
+            }
+        }
+        if (-not (Test-Path (Join-Path $SrcRoot "app.py"))) {
+            throw "Downloaded archive does not contain app.py."
+        }
+
+        Copy-RuntimeFiles -srcDir $SrcRoot -dstDir $InstallDir
+    } finally {
         Remove-Item -Force $TmpZip -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $TmpExt -ErrorAction SilentlyContinue
     }
 }
-Write-Ok "Application files ready at $InstallDir."
+Write-Ok "Clean runtime files ready at $InstallDir."
 
 # 4. Ask for new Admin password if fresh DB
 $DbPath = Join-Path $InstallDir "settings.db"
@@ -294,7 +384,7 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `
 if exist "$StartupLnk" del /f /q "$StartupLnk"
 netsh advfirewall firewall delete rule name="$FwRuleName" >nul 2>&1
 timeout /t 1 /nobreak >nul
-for %%D in (.venv .git nas_modules templates static __pycache__ image) do (
+for %%D in (.venv .git .github nas_modules templates static __pycache__ image web-dashboard) do (
     if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
 )
 for %%F in (app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (

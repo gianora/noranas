@@ -22,15 +22,24 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          STAGE="noranas-${TAG}"
-          mkdir -p "dist" "${STAGE}"
+          STAGE_LINUX="stage_linux/noranas-${TAG}"
+          STAGE_WIN="stage_win/noranas-${TAG}"
+          rm -rf dist stage_linux stage_win
+          mkdir -p dist "${STAGE_LINUX}" "${STAGE_WIN}"
 
-          cp -a app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico image.jpg README.md LICENSE CHANGELOG.md "${STAGE}/"
-          cp -a nas_modules templates static "${STAGE}/"
-          chmod +x "${STAGE}/install.sh"
+          # Linux runtime package (no Windows-only files, no repo/docs/landing clutter)
+          cp -a app.py requirements.txt install.sh image.jpg LICENSE "${STAGE_LINUX}/"
+          cp -a nas_modules templates static "${STAGE_LINUX}/"
+          find "${STAGE_LINUX}" -type d -name "__pycache__" -exec rm -rf {} +
+          chmod +x "${STAGE_LINUX}/install.sh"
 
-          tar -czf "dist/noranas-${TAG}-linux.tar.gz" "${STAGE}"
-          zip -qr "dist/noranas-${TAG}-windows.zip" "${STAGE}"
+          # Windows runtime package (no Linux-only files, no repo/docs/landing clutter)
+          cp -a app.py requirements.txt icon.ico image.jpg LICENSE "${STAGE_WIN}/"
+          cp -a nas_modules templates static "${STAGE_WIN}/"
+          find "${STAGE_WIN}" -type d -name "__pycache__" -exec rm -rf {} +
+
+          tar -czf "dist/noranas-${TAG}-linux.tar.gz" -C stage_linux "noranas-${TAG}"
+          (cd stage_win && zip -qr "../dist/noranas-${TAG}-windows.zip" "noranas-${TAG}")
 
           (cd dist && sha256sum "noranas-${TAG}-linux.tar.gz" "noranas-${TAG}-windows.zip" > SHA256SUMS.txt)
           ls -lh dist/
