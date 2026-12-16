@@ -5,12 +5,10 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 ---
 
 ## [3.1.5] - 2026-12-16
-### Stabilitas Produksi & Paket Instalasi Bersih (Windows & Linux)
-* **Instalasi Bersih via Paket Rilis Tanpa `git clone` (`install.ps1` & `install.sh`)**: Installer Windows maupun Ubuntu/Debian kini langsung mengunduh arsip rilis resmi OS terkait dan hanya memasang file aplikasi inti (`app.py`, `nas_modules/`, `templates/`, `static/`, aset bawaan) tanpa `git` dan tanpa menyalin file repositori yang tidak diperlukan. Pembaruan di Linux otomatis me-restart service `noranas` agar versi terbaru langsung aktif.
-* **Anti Double-Launch di Windows (`app.py`)**: Jika NoraNAS sudah berjalan pada port aktif dan pengguna menjalankan `Start-NoraNAS.bat` lagi, proses baru langsung membuka browser ke portal aktif lalu keluar bersih tanpa membuat ikon tray ganda/zombie.
-* **Menu `Restart NoraNAS` di System Tray**: Klik kanan ikon tray Windows kini menyediakan tombol **Restart NoraNAS** agar perubahan port/host di Settings dapat diterapkan langsung tanpa mencari file launcher.
-* **Auto-Start Login & Aturan Windows Firewall (`install.ps1`)**: Menambahkan opsi auto-start di folder Startup Windows (otomatis dibersihkan oleh `Uninstall-NoraNAS.bat`), membuka port TCP inbound di Windows Firewall secara otomatis bila dijalankan sebagai Administrator, serta menampilkan perintah izin Firewall bila dijalankan sebagai user biasa.
-* **Panduan Update Aman (`README.md`)**: Menambahkan petunjuk pembaruan 1-baris tanpa menimpa `settings.db` maupun file NAS pengguna.
+### Peningkatan Pengalaman Pengguna Windows
+* **Jalan Otomatis Saat Login & Akses LAN Windows**: Mendukung opsi auto-start saat komputer dinyalakan serta pengaturan izin akses jaringan lokal di Windows.
+* **Tombol Restart di System Tray**: Klik kanan ikon tray Windows kini menyediakan menu **Restart NoraNAS** untuk menerapkan perubahan pengaturan dengan cepat.
+* **Buka Langsung Tanpa Ikon Ganda**: Membuka aplikasi saat NoraNAS sudah aktif akan langsung membuka halaman portal di browser tanpa membuat ikon tray ganda.
 
 ---
 
