@@ -15,6 +15,11 @@ $DefaultPort = if ($env:NORANAS_PORT)        { $env:NORANAS_PORT }             e
 $RuntimeFiles = @("app.py", "requirements.txt", "icon.ico", "image.jpg", "LICENSE")
 $RuntimeDirs  = @("nas_modules", "templates", "static")
 
+function Write-Info($msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
+function Write-Ok($msg)   { Write-Host "[ OK ] $msg" -ForegroundColor Green }
+function Write-Warn($msg) { Write-Host "[WARN] $msg" -ForegroundColor Yellow }
+function Write-Err($msg)  { Write-Host "[ERR ] $msg" -ForegroundColor Red }
+
 function Resolve-LatestReleaseTag([string]$baseUrl) {
     try {
         $req = [System.Net.HttpWebRequest]::Create("$baseUrl/releases/latest")
@@ -43,6 +48,28 @@ function Resolve-LatestReleaseTag([string]$baseUrl) {
     return $null
 }
 
+function Stop-RunningNoraNAS([string]$dirPath) {
+    $exeTarget = Join-Path $dirPath "NoraNAS.exe"
+    try {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object {
+                ($_.ExecutablePath -ieq $exeTarget) -or
+                ($_.CommandLine -like "*$dirPath*app.py*")
+            } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Milliseconds 350
+    } catch {}
+}
+
+function Copy-ExeBundle([string]$srcDir, [string]$dstDir) {
+    $dstInternal = Join-Path $dstDir "_internal"
+    if (Test-Path $dstInternal) {
+        Remove-Item -Path $dstInternal -Recurse -Force
+    }
+    Copy-Item -Path (Join-Path $srcDir "NoraNAS.exe") -Destination (Join-Path $dstDir "NoraNAS.exe") -Force
+    Copy-Item -Path (Join-Path $srcDir "_internal") -Destination $dstInternal -Recurse -Force
+}
+
 function Copy-RuntimeFiles([string]$srcDir, [string]$dstDir) {
     foreach ($f in $RuntimeFiles) {
         $srcFile = Join-Path $srcDir $f
@@ -64,48 +91,13 @@ function Copy-RuntimeFiles([string]$srcDir, [string]$dstDir) {
     }
 }
 
-function Write-Info($msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
-function Write-Ok($msg)   { Write-Host "[ OK ] $msg" -ForegroundColor Green }
-function Write-Warn($msg) { Write-Host "[WARN] $msg" -ForegroundColor Yellow }
-function Write-Err($msg)  { Write-Host "[ERR ] $msg" -ForegroundColor Red }
-
 Write-Host ""
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host "  NoraNAS - Self-Hosted NAS & Web Portal (Windows)            " -ForegroundColor White
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# 1. Check Python 3
-$PyCmd = $null
-foreach ($cand in @("python", "py")) {
-    if (Get-Command $cand -ErrorAction SilentlyContinue) {
-        try {
-            $ver = & $cand -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-            if ($ver -and ([version]$ver -ge [version]"3.9")) {
-                $PyCmd = $cand
-                break
-            }
-        } catch {}
-    }
-}
-
-if (-not $PyCmd) {
-    Write-Warn "Python 3.9+ was not found on this PC."
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        $ans = Read-Host "Install Python 3.12 automatically via winget? [Y/n]"
-        if ([string]::IsNullOrWhiteSpace($ans) -or $ans -match "^[Yy]$") {
-            Write-Info "Installing Python 3.12 via winget..."
-            winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-            Write-Ok "Python installed. Please reopen PowerShell and run this installer again."
-            exit 0
-        }
-    }
-    Write-Err "Please install Python 3.9+ from https://www.python.org/downloads/ (check 'Add Python to PATH') and retry."
-    exit 1
-}
-Write-Ok "Found Python via '$PyCmd'."
-
-# 2. Choose App Installation Directory (respect custom working directory when launched outside system/profile root)
+# 1. Choose App Installation Directory, NAS Data Folder, and Web Portal Port
 $ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { "" }
 $PwdPath = (Get-Location).Path
 $IsSystemOrHome = ($PwdPath -ieq $env:USERPROFILE) -or ($PwdPath -like "$env:SystemRoot*") -or ($PwdPath -ieq (Join-Path $env:USERPROFILE "Desktop"))
@@ -133,7 +125,7 @@ while ($true) {
     $NasInput = Read-Host "2. NAS storage root folder [$DefaultNas]"
     $NasDir = if ([string]::IsNullOrWhiteSpace($NasInput)) { $DefaultNas } else { $NasInput.Trim().Trim('"') }
     if ($NasDir.TrimEnd('\','/') -ieq $InstallDir.TrimEnd('\','/')) {
-        Write-Warn "Please choose a separate subfolder for NAS files (e.g. $DefaultNas) so app.py and settings.db are not exposed in File Station."
+        Write-Warn "Please choose a separate subfolder for NAS files (e.g. $DefaultNas) so app files and settings.db are not exposed in File Station."
         $DefaultNas = Join-Path $InstallDir "NAS_Data"
         continue
     }
@@ -151,26 +143,25 @@ while ($true) {
     Write-Warn "Port must be a number between 1 and 65535."
 }
 
-# 3. Acquire clean application runtime files (no git clone, no repo/docs clutter)
+# 2. Acquire application package (Standalone EXE onedir preferred; clean Python fallback)
 if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 $InstallDir = (Resolve-Path $InstallDir).Path
+$InstallMode = "exe"
 
 if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test-Path (Join-Path $InstallDir "app.py"))) {
-    Write-Info "Using local application directory at $InstallDir."
+    Write-Info "Using local source directory at $InstallDir."
+    $InstallMode = "python"
 } elseif ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "app.py"))) {
     Write-Info "Copying runtime files from $ScriptDir to $InstallDir..."
+    Stop-RunningNoraNAS -dirPath $InstallDir
     Copy-RuntimeFiles -srcDir $ScriptDir -dstDir $InstallDir
+    $InstallMode = "python"
 } else {
-    if (Test-Path (Join-Path $InstallDir "app.py")) {
-        Write-Info "Updating existing NoraNAS runtime files in $InstallDir (keeping settings.db & NAS data)..."
-        try {
-            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-                Where-Object { $_.CommandLine -like "*$InstallDir*app.py*" } |
-                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Milliseconds 300
-        } catch {}
+    if ((Test-Path (Join-Path $InstallDir "NoraNAS.exe")) -or (Test-Path (Join-Path $InstallDir "app.py"))) {
+        Write-Info "Updating existing NoraNAS installation in $InstallDir (keeping settings.db & NAS data)..."
+        Stop-RunningNoraNAS -dirPath $InstallDir
     }
 
     $TmpZip = Join-Path $env:TEMP "noranas_download_$PID.zip"
@@ -184,7 +175,7 @@ if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test
 
         if ($TargetTag) {
             $ReleaseZipUrl = "$RepoBase/releases/download/$TargetTag/noranas-$TargetTag-windows.zip"
-            Write-Info "Downloading NoraNAS $TargetTag Windows package..."
+            Write-Info "Downloading NoraNAS $TargetTag for Windows..."
             try {
                 Invoke-WebRequest -Uri $ReleaseZipUrl -OutFile $TmpZip -UseBasicParsing
                 $Downloaded = $true
@@ -192,7 +183,7 @@ if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test
                 if ($Version) {
                     throw "Failed to download release $Version from $ReleaseZipUrl"
                 }
-                Write-Warn "Release asset $TargetTag unavailable; falling back to clean branch package ($Branch)."
+                Write-Warn "Release asset $TargetTag unavailable; falling back to branch package ($Branch)."
             }
         }
 
@@ -206,25 +197,28 @@ if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test
         Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
 
         $SrcRoot = $TmpExt
-        if (-not (Test-Path (Join-Path $SrcRoot "app.py"))) {
+        if (-not (Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and -not (Test-Path (Join-Path $SrcRoot "app.py"))) {
             $Inner = Get-ChildItem -Path $TmpExt -Directory | Select-Object -First 1
-            if ($Inner -and (Test-Path (Join-Path $Inner.FullName "app.py"))) {
-                $SrcRoot = $Inner.FullName
-            }
-        }
-        if (-not (Test-Path (Join-Path $SrcRoot "app.py"))) {
-            throw "Downloaded archive does not contain app.py."
+            if ($Inner) { $SrcRoot = $Inner.FullName }
         }
 
-        Copy-RuntimeFiles -srcDir $SrcRoot -dstDir $InstallDir
+        if ((Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and (Test-Path (Join-Path $SrcRoot "_internal"))) {
+            Copy-ExeBundle -srcDir $SrcRoot -dstDir $InstallDir
+            $InstallMode = "exe"
+        } elseif (Test-Path (Join-Path $SrcRoot "app.py")) {
+            Copy-RuntimeFiles -srcDir $SrcRoot -dstDir $InstallDir
+            $InstallMode = "python"
+        } else {
+            throw "Downloaded archive does not contain NoraNAS.exe or app.py."
+        }
     } finally {
         Remove-Item -Force $TmpZip -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $TmpExt -ErrorAction SilentlyContinue
     }
 }
-Write-Ok "Clean runtime files ready at $InstallDir."
+Write-Ok "Application files ready at $InstallDir."
 
-# 4. Ask for new Admin password if fresh DB
+# 3. Ask for new Admin password if fresh DB
 $DbPath = Join-Path $InstallDir "settings.db"
 $IsFreshDb = -not (Test-Path $DbPath)
 $AdminPassword = ""
@@ -253,78 +247,93 @@ if ($IsFreshDb) {
     Write-Info "Existing settings.db detected. Keeping current accounts & settings."
 }
 
-# 5. Create virtual environment & install dependencies (use python -m pip to avoid Windows pip.exe self-lock)
-$VenvDir = Join-Path $InstallDir ".venv"
-$VenvPy  = Join-Path $VenvDir "Scripts\python.exe"
-$VenvPyW = Join-Path $VenvDir "Scripts\pythonw.exe"
-
-if (-not (Test-Path $VenvPy)) {
-    Write-Info "Creating Python virtual environment..."
-    & $PyCmd -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create virtual environment."
-    }
-}
-Write-Info "Installing Python dependencies..."
-& $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet --upgrade pip
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to upgrade pip."
-}
-& $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet -r (Join-Path $InstallDir "requirements.txt")
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to install Python dependencies from requirements.txt."
-}
-Write-Ok "Dependencies installed."
-
-# 6. Prepare NAS folder & initialize settings.db
+# 4. Prepare runtime & initialize settings.db
 if (-not (Test-Path $NasDir)) {
     New-Item -ItemType Directory -Path $NasDir -Force | Out-Null
 }
-Write-Info "Initializing settings.db..."
+
 $env:WFS_INIT_DIR  = $NasDir
 $env:WFS_INIT_PORT = $AppPort
 $env:WFS_INIT_PW   = $AdminPassword
 $env:WFS_FRESH     = if ($IsFreshDb) { "1" } else { "0" }
 
-$InitPy = @"
-import os, sys
-sys.path.insert(0, r'$InstallDir')
-os.chdir(r'$InstallDir')
-import app as wfs
-from nas_modules import database as db
+$LaunchExe  = ""
+$LaunchArgs = ""
+$IconPath   = ""
 
-nas_dir = os.environ['WFS_INIT_DIR']
-app_port = os.environ['WFS_INIT_PORT']
-admin_pw = os.environ.get('WFS_INIT_PW', '')
-is_fresh = os.environ.get('WFS_FRESH', '0') == '1'
+if ($InstallMode -eq "exe") {
+    $LaunchExe = Join-Path $InstallDir "NoraNAS.exe"
+    $IconPath  = $LaunchExe
+    Write-Info "Initializing settings.db..."
+    $initProc = Start-Process -FilePath $LaunchExe -ArgumentList "--init-setup" -WorkingDirectory $InstallDir -Wait -PassThru
+    $InitExit = $initProc.ExitCode
+} else {
+    $PyCmd = $null
+    foreach ($cand in @("python", "py")) {
+        if (Get-Command $cand -ErrorAction SilentlyContinue) {
+            try {
+                $ver = & $cand -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+                if ($ver -and ([version]$ver -ge [version]"3.9")) {
+                    $PyCmd = $cand
+                    break
+                }
+            } catch {}
+        }
+    }
+    if (-not $PyCmd) {
+        Write-Warn "Python 3.9+ was not found on this PC."
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $ans = Read-Host "Install Python 3.12 automatically via winget? [Y/n]"
+            if ([string]::IsNullOrWhiteSpace($ans) -or $ans -match "^[Yy]$") {
+                Write-Info "Installing Python 3.12 via winget..."
+                winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+                Write-Ok "Python installed. Please reopen PowerShell and run this installer again."
+                exit 0
+            }
+        }
+        Write-Err "Please install Python 3.9+ from https://www.python.org/downloads/ (check 'Add Python to PATH') and retry."
+        exit 1
+    }
+    Write-Ok "Found Python via '$PyCmd'."
 
-wfs.set_setting('directory', nas_dir)
-wfs.set_setting('port', app_port)
-db.init_nas_tables(wfs.get_setting('login_pin', '4321'), nas_dir)
+    $VenvDir = Join-Path $InstallDir ".venv"
+    $VenvPy  = Join-Path $VenvDir "Scripts\python.exe"
+    $VenvPyW = Join-Path $VenvDir "Scripts\pythonw.exe"
+    if (-not (Test-Path $VenvPy)) {
+        Write-Info "Creating Python virtual environment..."
+        & $PyCmd -m venv $VenvDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to create virtual environment." }
+    }
+    Write-Info "Installing Python dependencies..."
+    & $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet --upgrade pip
+    if ($LASTEXITCODE -ne 0) { throw "Failed to upgrade pip." }
+    & $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet -r (Join-Path $InstallDir "requirements.txt")
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install Python dependencies from requirements.txt." }
+    Write-Ok "Dependencies installed."
 
-if is_fresh and admin_pw:
-    wfs.set_setting('login_pin', wfs.hash_pin_value(admin_pw))
-    admin_u = db.get_user_by_username('admin')
-    if admin_u:
-        db.update_user(admin_u['id'], password=admin_pw)
-"@
-& $VenvPy -c $InitPy
-$InitExit = $LASTEXITCODE
-Remove-Item Env:WFS_INIT_PW -ErrorAction SilentlyContinue
+    Write-Info "Initializing settings.db..."
+    & $VenvPy (Join-Path $InstallDir "app.py") --init-setup
+    $InitExit = $LASTEXITCODE
+
+    $LaunchExe  = if (Test-Path $VenvPyW) { $VenvPyW } else { $VenvPy }
+    $LaunchArgs = "`"$InstallDir\app.py`""
+    $IconPath   = Join-Path $InstallDir "icon.ico"
+
+    $LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
+    @"
+@echo off
+cd /d "$InstallDir"
+start "" "$LaunchExe" "$InstallDir\app.py"
+"@ | Set-Content -Path $LauncherPath -Encoding ASCII
+}
+
+Remove-Item Env:WFS_INIT_DIR, Env:WFS_INIT_PORT, Env:WFS_INIT_PW, Env:WFS_FRESH -ErrorAction SilentlyContinue
 if ($InitExit -ne 0) {
-    throw "Database initialization failed."
+    throw "Database initialization failed (exit code $InitExit)."
 }
 Write-Ok "Database initialized securely."
 
-# 7. Create Start (System Tray, no CMD popup), optional Startup Shortcut, Firewall rule & Uninstall batch file
-$TrayExe = if (Test-Path $VenvPyW) { $VenvPyW } else { $VenvPy }
-$LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
-@"
-@echo off
-cd /d "$InstallDir"
-start "" "$TrayExe" "$InstallDir\app.py"
-"@ | Set-Content -Path $LauncherPath -Encoding ASCII
-
+# 5. Optional Startup Shortcut, Windows Firewall rule & Uninstaller
 $StartupDir = [Environment]::GetFolderPath("Startup")
 $StartupLnk = Join-Path $StartupDir "NoraNAS.lnk"
 $AutoStartAns = Read-Host "5. Auto-start NoraNAS in System Tray when Windows logs in? [Y/n]"
@@ -333,11 +342,10 @@ if ([string]::IsNullOrWhiteSpace($AutoStartAns) -or $AutoStartAns -match "^[Yy]$
     try {
         $WshShell = New-Object -ComObject WScript.Shell
         $Shortcut = $WshShell.CreateShortcut($StartupLnk)
-        $Shortcut.TargetPath = $TrayExe
-        $Shortcut.Arguments = "`"$InstallDir\app.py`""
+        $Shortcut.TargetPath = $LaunchExe
+        if ($LaunchArgs) { $Shortcut.Arguments = $LaunchArgs }
         $Shortcut.WorkingDirectory = $InstallDir
-        $IconFile = Join-Path $InstallDir "icon.ico"
-        if (Test-Path $IconFile) { $Shortcut.IconLocation = $IconFile }
+        if ($IconPath -and (Test-Path $IconPath)) { $Shortcut.IconLocation = $IconPath }
         $Shortcut.Description = "NoraNAS Self-Hosted NAS Portal"
         $Shortcut.Save()
         $AutoStartEnabled = $true
@@ -347,7 +355,6 @@ if ([string]::IsNullOrWhiteSpace($AutoStartAns) -or $AutoStartAns -match "^[Yy]$
     }
 }
 
-# Windows Defender Firewall (auto-open port if running as Administrator; otherwise show 1-line tip)
 $FwRuleName = "NoraNAS Web Portal (TCP $AppPort)"
 $FwConfigured = $false
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -380,14 +387,14 @@ if /I not "%CONF%"=="Y" (
     pause
     exit /b 0
 )
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -like '*$InstallDir*app.py*' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { (`$_.ExecutablePath -ieq '$InstallDir\NoraNAS.exe') -or (`$_.CommandLine -like '*$InstallDir*app.py*') } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
 if exist "$StartupLnk" del /f /q "$StartupLnk"
 netsh advfirewall firewall delete rule name="$FwRuleName" >nul 2>&1
 timeout /t 1 /nobreak >nul
-for %%D in (.venv .git .github nas_modules templates static __pycache__ image web-dashboard) do (
+for %%D in (_internal .venv .git .github nas_modules templates static __pycache__ image web-dashboard) do (
     if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
 )
-for %%F in (app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
+for %%F in (NoraNAS.exe app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
     if exist "$InstallDir\%%F" del /f /q "$InstallDir\%%F"
 )
 echo.
@@ -396,7 +403,7 @@ pause
 (goto) 2>nul & del "%~f0"
 "@ | Set-Content -Path $UninstallPath -Encoding ASCII
 
-# Detect Windows IPv4 for display (app still binds 0.0.0.0 so both 127.0.0.1 and LAN IPv4 work)
+# Detect Windows IPv4 for display
 $LanIp = $null
 try {
     $LanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
@@ -414,7 +421,11 @@ if ($LanIp) {
 }
 Write-Host "  NAS Root Folder : $NasDir"
 Write-Host "  App Directory   : $InstallDir"
-Write-Host "  Quick Launcher  : $LauncherPath (System Tray)"
+if ($InstallMode -eq "exe") {
+    Write-Host "  App Launcher    : $LaunchExe (System Tray)"
+} else {
+    Write-Host "  Quick Launcher  : $InstallDir\Start-NoraNAS.bat (System Tray)"
+}
 if ($AutoStartEnabled) {
     Write-Host "  Auto-Start      : Enabled (Windows Startup)"
 }
@@ -432,8 +443,12 @@ Write-Host ""
 
 $StartNow = Read-Host "Start NoraNAS in System Tray now and open in browser? [Y/n]"
 if ([string]::IsNullOrWhiteSpace($StartNow) -or $StartNow -match "^[Yy]$") {
-    Start-Process -FilePath $TrayExe -ArgumentList "`"$InstallDir\app.py`"" -WorkingDirectory $InstallDir
-    for ($i = 0; $i -lt 25; $i++) {
+    if ($LaunchArgs) {
+        Start-Process -FilePath $LaunchExe -ArgumentList $LaunchArgs -WorkingDirectory $InstallDir
+    } else {
+        Start-Process -FilePath $LaunchExe -WorkingDirectory $InstallDir
+    }
+    for ($i = 0; $i -lt 30; $i++) {
         try {
             $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$AppPort/login" -UseBasicParsing -TimeoutSec 1 -ErrorAction Stop
             if ($resp.StatusCode -eq 200) { break }

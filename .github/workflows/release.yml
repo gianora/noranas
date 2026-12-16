@@ -9,38 +9,125 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  package-linux:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Package Linux and Windows archives
+      - name: Package Linux archive
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           STAGE_LINUX="stage_linux/noranas-${TAG}"
-          STAGE_WIN="stage_win/noranas-${TAG}"
-          rm -rf dist stage_linux stage_win
-          mkdir -p dist "${STAGE_LINUX}" "${STAGE_WIN}"
+          rm -rf dist stage_linux
+          mkdir -p dist "${STAGE_LINUX}"
 
-          # Linux runtime package (no Windows-only files, no repo/docs/landing clutter)
           cp -a app.py requirements.txt install.sh image.jpg LICENSE "${STAGE_LINUX}/"
           cp -a nas_modules templates static "${STAGE_LINUX}/"
           find "${STAGE_LINUX}" -type d -name "__pycache__" -exec rm -rf {} +
           chmod +x "${STAGE_LINUX}/install.sh"
 
-          # Windows runtime package (no Linux-only files, no repo/docs/landing clutter)
-          cp -a app.py requirements.txt icon.ico image.jpg LICENSE "${STAGE_WIN}/"
-          cp -a nas_modules templates static "${STAGE_WIN}/"
-          find "${STAGE_WIN}" -type d -name "__pycache__" -exec rm -rf {} +
-
           tar -czf "dist/noranas-${TAG}-linux.tar.gz" -C stage_linux "noranas-${TAG}"
-          (cd stage_win && zip -qr "../dist/noranas-${TAG}-windows.zip" "noranas-${TAG}")
+          ls -lh dist/
 
+      - name: Upload Linux archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/noranas-*-linux.tar.gz
+
+  package-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build standalone Windows EXE (onedir)
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m venv .build_venv
+          & .\.build_venv\Scripts\python.exe -m pip install --no-cache-dir --upgrade pip
+          & .\.build_venv\Scripts\python.exe -m pip install --no-cache-dir -r requirements.txt pyinstaller
+
+          & .\.build_venv\Scripts\python.exe -m PyInstaller `
+            --onedir `
+            --noconsole `
+            --clean `
+            --noconfirm `
+            --name NoraNAS `
+            --icon icon.ico `
+            --add-data "templates;templates" `
+            --add-data "static;static" `
+            --add-data "image.jpg;." `
+            --add-data "icon.ico;." `
+            --add-data "LICENSE;." `
+            --hidden-import pystray._win32 `
+            --hidden-import PIL.Image `
+            --hidden-import PIL.ImageDraw `
+            --hidden-import nas_modules.database `
+            --hidden-import nas_modules.auth `
+            --hidden-import nas_modules.samba_manager `
+            --hidden-import nas_modules.users_bp `
+            --exclude-module tkinter `
+            --exclude-module unittest `
+            --exclude-module pytest `
+            app.py
+
+          # Smoke-test built EXE (--init-setup) in an isolated temp folder
+          $smoke = Join-Path $env:TEMP "noranas_ci_smoke"
+          if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          Copy-Item -Path "dist\NoraNAS" -Destination $smoke -Recurse -Force
+          $env:WFS_INIT_DIR  = Join-Path $smoke "NAS_Data"
+          $env:WFS_INIT_PORT = "5099"
+          $env:WFS_INIT_PW   = "CiSmokeTest123"
+          $env:WFS_FRESH     = "1"
+          $p = Start-Process -FilePath (Join-Path $smoke "NoraNAS.exe") -ArgumentList "--init-setup" -WorkingDirectory $smoke -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $smoke "settings.db"))) { throw "settings.db was not created during EXE smoke test" }
+          if (Test-Path (Join-Path $smoke "shared_files")) { throw "Unexpected shared_files folder created during smoke test" }
+          Remove-Item -Recurse -Force $smoke
+
+          # Package clean onedir archive: noranas-<TAG>/NoraNAS.exe + noranas-<TAG>/_internal/
+          $stage = "stage_win\noranas-$($env:TAG)"
+          New-Item -ItemType Directory -Path "out_win", $stage -Force | Out-Null
+          Copy-Item -Path "dist\NoraNAS\*" -Destination $stage -Recurse -Force
+          Compress-Archive -Path $stage -DestinationPath "out_win\noranas-$($env:TAG)-windows.zip" -CompressionLevel Optimal
+          Get-ChildItem out_win | Format-Table Name, Length
+
+      - name: Upload Windows archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: out_win/noranas-*-windows.zip
+
+  release:
+    needs: [package-linux, package-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
           (cd dist && sha256sum "noranas-${TAG}-linux.tar.gz" "noranas-${TAG}-windows.zip" > SHA256SUMS.txt)
           ls -lh dist/
 

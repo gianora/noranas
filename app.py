@@ -57,6 +57,7 @@ def get_app_dir():
 
 APP_DIR = get_app_dir()
 DB_FILE = os.path.join(APP_DIR, "settings.db")
+_IS_INIT_SETUP = "--init-setup" in sys.argv
 
 from nas_modules.database import (
     configure_db_getter as _nas_configure_db_getter,
@@ -212,10 +213,12 @@ def init_db_and_migrate():
             
     elif count == 0:
         logging.info("Initializing fresh SQLite DB...")
+        init_dir = os.environ.get("WFS_INIT_DIR", "").strip() or os.path.join(APP_DIR, "NAS_Data")
+        init_port = os.environ.get("WFS_INIT_PORT", "").strip() or "5000"
         default_settings = {
             "host": "0.0.0.0",
-            "port": "5000",
-            "directory": "shared_files",
+            "port": init_port,
+            "directory": init_dir,
             "upload_pin": "1234",
             "login_pin": "4321",
             "edit_pin": "5678",
@@ -405,9 +408,14 @@ def start_temp_cleanup_scheduler(interval_seconds=3600, max_age_hours=12):
     t = threading.Thread(target=_loop, daemon=True)
     t.start()
 
-start_temp_cleanup_scheduler()
+if not _IS_INIT_SETUP:
+    start_temp_cleanup_scheduler()
 
-app = Flask(__name__, template_folder=get_resource_path("templates"))
+app = Flask(
+    __name__,
+    template_folder=get_resource_path("templates"),
+    static_folder=get_resource_path("static"),
+)
 
 def get_or_create_secret_key():
     key = get_setting("flask_secret_key", "")
@@ -13078,7 +13086,7 @@ def start_telegram_bot_poller():
     threading.Thread(target=_health_alert_loop, daemon=True, name="TelegramHealthAlertMonitor").start()
 
 
-if "unittest" not in sys.modules and "pytest" not in sys.modules:
+if "unittest" not in sys.modules and "pytest" not in sys.modules and not _IS_INIT_SETUP:
     start_telegram_bot_poller()
 
 
@@ -13091,6 +13099,23 @@ def _is_local_port_open(port_num):
 
 
 if __name__ == "__main__":
+    if _IS_INIT_SETUP:
+        nas_dir = os.environ.get("WFS_INIT_DIR", "").strip() or os.path.join(APP_DIR, "NAS_Data")
+        app_port = os.environ.get("WFS_INIT_PORT", "").strip() or "5000"
+        admin_pw = os.environ.get("WFS_INIT_PW", "")
+        is_fresh = os.environ.get("WFS_FRESH", "0") == "1"
+        os.makedirs(nas_dir, exist_ok=True)
+        set_setting("directory", nas_dir)
+        set_setting("port", app_port)
+        from nas_modules import database as _db_init
+        _db_init.init_nas_tables(get_setting("login_pin", "4321"), nas_dir)
+        if is_fresh and admin_pw:
+            set_setting("login_pin", hash_pin_value(admin_pw))
+            admin_u = _db_init.get_user_by_username("admin")
+            if admin_u:
+                _db_init.update_user(admin_u["id"], password=admin_pw)
+        sys.exit(0)
+
     if platform.system() == "Windows":
         if os.environ.get("NORANAS_RESTARTING") == "1":
             for _ in range(25):
