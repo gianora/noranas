@@ -10845,12 +10845,28 @@ def extract_file():
         flash(f"Extraction failed: {e}", "danger")
     return redirect(url_for("list_files", req_path=current_path_rel))
 
+def _detect_lan_ipv4() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except Exception:
+        pass
+    return None
+
 def run_server():
     try:
         worker_threads = max(2, int(os.environ.get("NORANAS_THREADS", "8")))
     except ValueError:
         worker_threads = 8
-    logging.info(f"Server is running at http://{host}:{port} (threads={worker_threads})")
+    if host == "0.0.0.0":
+        lan_ip = _detect_lan_ipv4()
+        lan_note = f" | LAN: http://{lan_ip}:{port}" if lan_ip else ""
+        logging.info(f"Server is running -> Local: http://127.0.0.1:{port}{lan_note} (bind {host}, threads={worker_threads})")
+    else:
+        logging.info(f"Server is running at http://{host}:{port} (threads={worker_threads})")
     serve(app, host=host, port=port, threads=worker_threads)
 
 def create_tray_icon():

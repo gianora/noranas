@@ -4,6 +4,13 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ---
 
+## [3.1.3] - 2026-12-16
+### Tampilan URL Lokal/LAN & Uninstaller Windows
+* **URL Siap Klik Saat Server Berjalan (`127.0.0.1` & IPv4 LAN)**: Saat server terikat ke `0.0.0.0`, log startup `app.py` dan ringkasan `install.ps1` kini menampilkan alamat `http://127.0.0.1:<port>` serta `http://<IPv4-LAN>:<port>` yang langsung bisa dibuka (menggantikan tampilan `0.0.0.0`).
+* **Uninstaller Windows (`Uninstall-NoraNAS.bat`)**: `install.ps1` kini otomatis membuat `Uninstall-NoraNAS.bat` di folder instalasi untuk menghentikan proses dan menghapus aplikasi serta `.venv` secara bersih tanpa menyentuh folder data NAS pengguna.
+
+---
+
 ## [3.1.2] - 2026-12-16
 ### Perbaikan Installer Windows (`install.ps1`)
 * **Pilihan Folder Instalasi Kustom**: Installer PowerShell kini menanyakan folder instalasi aplikasi (`Application install folder`) dan otomatis memakai direktori tempat PowerShell dibuka (bukan terkunci ke `AppData\Local\NoraNAS`), serta menyarankan subfolder terpisah untuk data NAS agar file sistem aplikasi tidak ikut terbuka di File Station.

@@ -225,7 +225,7 @@ if ($InitExit -ne 0) {
 }
 Write-Ok "Database initialized securely."
 
-# 7. Create launcher batch file
+# 7. Create Start & Uninstall batch files (keeps NAS storage data untouched on uninstall)
 $LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
 @"
 @echo off
@@ -233,14 +233,56 @@ cd /d "$InstallDir"
 "$VenvPy" "$InstallDir\app.py"
 "@ | Set-Content -Path $LauncherPath -Encoding ASCII
 
+$UninstallPath = Join-Path $InstallDir "Uninstall-NoraNAS.bat"
+@"
+@echo off
+setlocal
+echo ==============================================================
+echo   NoraNAS - Windows Uninstaller
+echo ==============================================================
+echo   App Folder : $InstallDir
+echo   NAS Data   : $NasDir (AMAN, tidak akan dihapus)
+echo ==============================================================
+set /p CONF=Lanjutkan hapus aplikasi NoraNAS? [y/N]: 
+if /I not "%CONF%"=="Y" (
+    echo Uninstall dibatalkan.
+    pause
+    exit /b 0
+)
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -like '*$InstallDir*app.py*' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
+timeout /t 1 /nobreak >nul
+for %%D in (.venv .git nas_modules templates static __pycache__ image) do (
+    if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
+)
+for %%F in (app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
+    if exist "$InstallDir\%%F" del /f /q "$InstallDir\%%F"
+)
+echo.
+echo [OK] NoraNAS telah dihapus. File NAS Anda tetap aman di: $NasDir
+pause
+(goto) 2>nul & del "%~f0"
+"@ | Set-Content -Path $UninstallPath -Encoding ASCII
+
+# Detect Windows IPv4 for display (app still binds 0.0.0.0 so both 127.0.0.1 and LAN IPv4 work)
+$LanIp = $null
+try {
+    $LanIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.PrefixOrigin -ne 'WellKnown' } |
+        Select-Object -First 1 -ExpandProperty IPAddress)
+} catch {}
+
 Write-Host ""
 Write-Host "==============================================================" -ForegroundColor Green
 Write-Host "  Installation Complete!                                      " -ForegroundColor Green
 Write-Host "==============================================================" -ForegroundColor Green
-Write-Host "  Web Portal URL  : http://localhost:$AppPort" -ForegroundColor White
+Write-Host "  Local URL       : http://127.0.0.1:$AppPort" -ForegroundColor White
+if ($LanIp) {
+    Write-Host "  LAN IPv4 URL    : http://${LanIp}:$AppPort" -ForegroundColor White
+}
 Write-Host "  NAS Root Folder : $NasDir"
 Write-Host "  App Directory   : $InstallDir"
 Write-Host "  Quick Launcher  : $LauncherPath"
+Write-Host "  Uninstaller     : $UninstallPath"
 if ($IsFreshDb) {
     Write-Host "  Admin Username  : admin" -ForegroundColor White
     Write-Host "  Admin Password  : (the password you just created)"
@@ -252,5 +294,5 @@ $StartNow = Read-Host "Start NoraNAS now and open in browser? [Y/n]"
 if ([string]::IsNullOrWhiteSpace($StartNow) -or $StartNow -match "^[Yy]$") {
     Start-Process -FilePath $VenvPy -ArgumentList "`"$InstallDir\app.py`"" -WorkingDirectory $InstallDir
     Start-Sleep -Seconds 2
-    Start-Process "http://localhost:$AppPort"
+    Start-Process "http://127.0.0.1:$AppPort"
 }
