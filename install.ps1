@@ -50,15 +50,35 @@ function Resolve-LatestReleaseTag([string]$baseUrl) {
 
 function Stop-RunningNoraNAS([string]$dirPath) {
     $exeTarget = Join-Path $dirPath "NoraNAS.exe"
+    $rtPrefix  = Join-Path $dirPath "_runtime"
     try {
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
             Where-Object {
+                ($_.ExecutablePath -like "$rtPrefix\*") -or
                 ($_.ExecutablePath -ieq $exeTarget) -or
                 ($_.CommandLine -like "*$dirPath*app.py*")
             } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Milliseconds 350
     } catch {}
+}
+
+function Copy-RuntimeBundle([string]$srcDir, [string]$dstDir) {
+    $dstRt = Join-Path $dstDir "_runtime"
+    if (Test-Path $dstRt) {
+        Remove-Item -Path $dstRt -Recurse -Force
+    }
+    Copy-Item -Path (Join-Path $srcDir "_runtime") -Destination $dstRt -Recurse -Force
+
+    # Clean legacy PyInstaller artifacts if upgrading from a previous build
+    foreach ($legacyDir in @("_internal")) {
+        $p = Join-Path $dstDir $legacyDir
+        if (Test-Path $p) { Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    foreach ($legacyFile in @("NoraNAS.exe", "Start-NoraNAS.bat")) {
+        $p = Join-Path $dstDir $legacyFile
+        if (Test-Path $p) { Remove-Item -Path $p -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Copy-ExeBundle([string]$srcDir, [string]$dstDir) {
@@ -143,12 +163,12 @@ while ($true) {
     Write-Warn "Port must be a number between 1 and 65535."
 }
 
-# 2. Acquire application package (Standalone EXE onedir preferred; clean Python fallback)
+# 2. Acquire application package (Signed Python runtime bundle preferred; fallback supported)
 if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 $InstallDir = (Resolve-Path $InstallDir).Path
-$InstallMode = "exe"
+$InstallMode = "runtime"
 
 if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test-Path (Join-Path $InstallDir "app.py"))) {
     Write-Info "Using local source directory at $InstallDir."
@@ -159,7 +179,7 @@ if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test
     Copy-RuntimeFiles -srcDir $ScriptDir -dstDir $InstallDir
     $InstallMode = "python"
 } else {
-    if ((Test-Path (Join-Path $InstallDir "NoraNAS.exe")) -or (Test-Path (Join-Path $InstallDir "app.py"))) {
+    if ((Test-Path (Join-Path $InstallDir "_runtime\pythonw.exe")) -or (Test-Path (Join-Path $InstallDir "NoraNAS.exe")) -or (Test-Path (Join-Path $InstallDir "app.py"))) {
         Write-Info "Updating existing NoraNAS installation in $InstallDir (keeping settings.db & NAS data)..."
         Stop-RunningNoraNAS -dirPath $InstallDir
     }
@@ -197,19 +217,22 @@ if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test
         Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
 
         $SrcRoot = $TmpExt
-        if (-not (Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and -not (Test-Path (Join-Path $SrcRoot "app.py"))) {
+        if (-not (Test-Path (Join-Path $SrcRoot "_runtime\pythonw.exe")) -and -not (Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and -not (Test-Path (Join-Path $SrcRoot "app.py"))) {
             $Inner = Get-ChildItem -Path $TmpExt -Directory | Select-Object -First 1
             if ($Inner) { $SrcRoot = $Inner.FullName }
         }
 
-        if ((Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and (Test-Path (Join-Path $SrcRoot "_internal"))) {
+        if ((Test-Path (Join-Path $SrcRoot "_runtime\pythonw.exe")) -and (Test-Path (Join-Path $SrcRoot "_runtime\app\app.py"))) {
+            Copy-RuntimeBundle -srcDir $SrcRoot -dstDir $InstallDir
+            $InstallMode = "runtime"
+        } elseif ((Test-Path (Join-Path $SrcRoot "NoraNAS.exe")) -and (Test-Path (Join-Path $SrcRoot "_internal"))) {
             Copy-ExeBundle -srcDir $SrcRoot -dstDir $InstallDir
             $InstallMode = "exe"
         } elseif (Test-Path (Join-Path $SrcRoot "app.py")) {
             Copy-RuntimeFiles -srcDir $SrcRoot -dstDir $InstallDir
             $InstallMode = "python"
         } else {
-            throw "Downloaded archive does not contain NoraNAS.exe or app.py."
+            throw "Downloaded archive does not contain NoraNAS runtime files."
         }
     } finally {
         Remove-Item -Force $TmpZip -ErrorAction SilentlyContinue
@@ -261,7 +284,32 @@ $LaunchExe  = ""
 $LaunchArgs = ""
 $IconPath   = ""
 
-if ($InstallMode -eq "exe") {
+if ($InstallMode -eq "runtime") {
+    $RtPy      = Join-Path $InstallDir "_runtime\python.exe"
+    $RtPyW     = Join-Path $InstallDir "_runtime\pythonw.exe"
+    $RtApp     = Join-Path $InstallDir "_runtime\app\app.py"
+    $LaunchExe = if (Test-Path $RtPyW) { $RtPyW } else { $RtPy }
+    $LaunchArgs = "`"$RtApp`""
+    $IconPath  = Join-Path $InstallDir "_runtime\app\icon.ico"
+
+    Write-Info "Initializing settings.db..."
+    & $RtPy $RtApp --init-setup
+    $InitExit = $LASTEXITCODE
+
+    try {
+        $AppShortcutPath = Join-Path $InstallDir "NoraNAS.lnk"
+        $WshShell = New-Object -ComObject WScript.Shell
+        $AppSc = $WshShell.CreateShortcut($AppShortcutPath)
+        $AppSc.TargetPath = $LaunchExe
+        $AppSc.Arguments = $LaunchArgs
+        $AppSc.WorkingDirectory = $InstallDir
+        if (Test-Path $IconPath) { $AppSc.IconLocation = $IconPath }
+        $AppSc.Description = "NoraNAS Self-Hosted NAS Portal"
+        $AppSc.Save()
+    } catch {
+        Write-Warn "Could not create NoraNAS launcher shortcut: $($_.Exception.Message)"
+    }
+} elseif ($InstallMode -eq "exe") {
     $LaunchExe = Join-Path $InstallDir "NoraNAS.exe"
     $IconPath  = $LaunchExe
     Write-Info "Initializing settings.db..."
@@ -387,14 +435,14 @@ if /I not "%CONF%"=="Y" (
     pause
     exit /b 0
 )
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { (`$_.ExecutablePath -ieq '$InstallDir\NoraNAS.exe') -or (`$_.CommandLine -like '*$InstallDir*app.py*') } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { (`$_.ExecutablePath -like '$InstallDir\_runtime\*') -or (`$_.ExecutablePath -ieq '$InstallDir\NoraNAS.exe') -or (`$_.CommandLine -like '*$InstallDir*app.py*') } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
 if exist "$StartupLnk" del /f /q "$StartupLnk"
 netsh advfirewall firewall delete rule name="$FwRuleName" >nul 2>&1
 timeout /t 1 /nobreak >nul
-for %%D in (_internal .venv .git .github nas_modules templates static __pycache__ image web-dashboard) do (
+for %%D in (_runtime _internal .venv .git .github nas_modules templates static __pycache__ image web-dashboard) do (
     if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
 )
-for %%F in (NoraNAS.exe app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
+for %%F in (NoraNAS.lnk NoraNAS.exe app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
     if exist "$InstallDir\%%F" del /f /q "$InstallDir\%%F"
 )
 echo.
@@ -421,7 +469,9 @@ if ($LanIp) {
 }
 Write-Host "  NAS Root Folder : $NasDir"
 Write-Host "  App Directory   : $InstallDir"
-if ($InstallMode -eq "exe") {
+if ($InstallMode -eq "runtime") {
+    Write-Host "  App Launcher    : $InstallDir\NoraNAS.lnk (System Tray)"
+} elseif ($InstallMode -eq "exe") {
     Write-Host "  App Launcher    : $LaunchExe (System Tray)"
 } else {
     Write-Host "  Quick Launcher  : $InstallDir\Start-NoraNAS.bat (System Tray)"

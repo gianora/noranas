@@ -30,6 +30,23 @@ from datetime import datetime, timedelta
 if platform.system() == "Windows":
     import winreg 
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def get_app_dir():
+    """Return writable application directory (settings.db, logs, links)."""
+    env_dir = os.environ.get("NORANAS_DATA_DIR", "").strip()
+    if env_dir:
+        return os.path.abspath(env_dir)
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    if os.path.basename(SCRIPT_DIR).lower() == "app" and os.path.basename(os.path.dirname(SCRIPT_DIR)).lower() == "_runtime":
+        return os.path.dirname(os.path.dirname(SCRIPT_DIR))
+    return SCRIPT_DIR
+
+APP_DIR = get_app_dir()
+DB_FILE = os.path.join(APP_DIR, "settings.db")
+_IS_INIT_SETUP = "--init-setup" in sys.argv
+
 # Setup logging (safe under pythonw.exe where stdout/stderr can be None)
 from logging.handlers import RotatingFileHandler
 _LOG_HANDLERS = []
@@ -37,8 +54,7 @@ if sys.stderr is not None:
     _LOG_HANDLERS.append(logging.StreamHandler(sys.stderr))
 else:
     try:
-        _log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-        _LOG_HANDLERS.append(RotatingFileHandler(os.path.join(_log_dir, "noranas.log"), maxBytes=1024 * 1024, backupCount=2, encoding="utf-8"))
+        _LOG_HANDLERS.append(RotatingFileHandler(os.path.join(APP_DIR, "noranas.log"), maxBytes=1024 * 1024, backupCount=2, encoding="utf-8"))
         if sys.stdout is None:
             sys.stdout = open(os.devnull, "w", encoding="utf-8")
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
@@ -47,17 +63,7 @@ else:
 logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s", level=logging.INFO, handlers=_LOG_HANDLERS or None)
 
 MAX_FILE_SIZE_MB = 10000
-ENABLE_PUBLIC_SHARE = True 
-
-def get_app_dir():
-    """Mengembalikan path direktori asli tempat file .exe atau script .py berada."""
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
-
-APP_DIR = get_app_dir()
-DB_FILE = os.path.join(APP_DIR, "settings.db")
-_IS_INIT_SETUP = "--init-setup" in sys.argv
+ENABLE_PUBLIC_SHARE = True
 
 from nas_modules.database import (
     configure_db_getter as _nas_configure_db_getter,
@@ -81,15 +87,18 @@ from nas_modules.users_bp import (
 )
 
 def get_resource_path(relative_path):
-    """Mencari file resource: prioritas di APP_DIR, fallback ke bundle PyInstaller (_MEIPASS)."""
+    """Locate bundled resources: APP_DIR override, SCRIPT_DIR (_runtime/app), or PyInstaller _MEIPASS."""
     local_path = os.path.join(APP_DIR, relative_path)
     if os.path.exists(local_path):
         return local_path
+    script_path = os.path.join(SCRIPT_DIR, relative_path)
+    if os.path.exists(script_path):
+        return script_path
     if hasattr(sys, '_MEIPASS'):
         bundle_path = os.path.join(sys._MEIPASS, relative_path)
         if os.path.exists(bundle_path):
             return bundle_path
-    return local_path
+    return script_path
 
 def is_safe_path(base_dir, path, follow_symlinks=True):
     """Memeriksa apakah path berada di dalam base_dir untuk mencegah Directory Traversal."""

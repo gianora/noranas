@@ -49,58 +49,61 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build standalone Windows EXE (onedir)
+      - name: Build signed Windows runtime bundle
         shell: pwsh
         env:
           TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m venv .build_venv
-          & .\.build_venv\Scripts\python.exe -m pip install --no-cache-dir --upgrade pip
-          & .\.build_venv\Scripts\python.exe -m pip install --no-cache-dir -r requirements.txt pyinstaller
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-          & .\.build_venv\Scripts\python.exe -m PyInstaller `
-            --onedir `
-            --noconsole `
-            --clean `
-            --noconfirm `
-            --name NoraNAS `
-            --icon icon.ico `
-            --add-data "templates;templates" `
-            --add-data "static;static" `
-            --add-data "image.jpg;." `
-            --add-data "icon.ico;." `
-            --add-data "LICENSE;." `
-            --hidden-import pystray._win32 `
-            --hidden-import PIL.Image `
-            --hidden-import PIL.ImageDraw `
-            --hidden-import nas_modules.database `
-            --hidden-import nas_modules.auth `
-            --hidden-import nas_modules.samba_manager `
-            --hidden-import nas_modules.users_bp `
-            --exclude-module tkinter `
-            --exclude-module unittest `
-            --exclude-module pytest `
-            app.py
+          $stage = "stage_win\noranas-$($env:TAG)"
+          $rt = Join-Path $stage "_runtime"
+          $appDst = Join-Path $rt "app"
+          $sitePkg = Join-Path $rt "Lib\site-packages"
+          New-Item -ItemType Directory -Path "out_win", $rt, $appDst, $sitePkg -Force | Out-Null
 
-          # Smoke-test built EXE (--init-setup) in an isolated temp folder
+          $embedZip = Join-Path $env:TEMP "python-3.12.10-embed-amd64.zip"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip" -OutFile $embedZip -UseBasicParsing
+          Expand-Archive -Path $embedZip -DestinationPath $rt -Force
+
+          $pthContent = "python312.zip`n.`napp`nLib\site-packages`nimport site`n"
+          [System.IO.File]::WriteAllText((Join-Path $rt "python312._pth"), $pthContent, [System.Text.Encoding]::ASCII)
+
+          python -m pip install --no-cache-dir --disable-pip-version-check --target $sitePkg -r requirements.txt
+
+          $pywinDllDir = Join-Path $sitePkg "pywin32_system32"
+          if (Test-Path $pywinDllDir) {
+              Copy-Item -Path (Join-Path $pywinDllDir "*.dll") -Destination $rt -Force -ErrorAction SilentlyContinue
+          }
+
+          foreach ($f in @("app.py", "icon.ico", "image.jpg", "LICENSE")) {
+              Copy-Item -Path $f -Destination (Join-Path $appDst $f) -Force
+          }
+          foreach ($d in @("nas_modules", "templates", "static")) {
+              Copy-Item -Path $d -Destination (Join-Path $appDst $d) -Recurse -Force
+          }
+          Get-ChildItem -Path $appDst -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+          # Smoke-test signed runtime bundle in an isolated temp folder
           $smoke = Join-Path $env:TEMP "noranas_ci_smoke"
           if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
-          Copy-Item -Path "dist\NoraNAS" -Destination $smoke -Recurse -Force
+          Copy-Item -Path $stage -Destination $smoke -Recurse -Force
+          $smokePy = Join-Path $smoke "_runtime\python.exe"
+          $smokeApp = Join-Path $smoke "_runtime\app\app.py"
+          & $smokePy -c "import flask, waitress, psutil, PIL, pystray, win32api; print('IMPORTS_OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Signed runtime import smoke test failed" }
+
           $env:WFS_INIT_DIR  = Join-Path $smoke "NAS_Data"
           $env:WFS_INIT_PORT = "5099"
           $env:WFS_INIT_PW   = "CiSmokeTest123"
           $env:WFS_FRESH     = "1"
-          $p = Start-Process -FilePath (Join-Path $smoke "NoraNAS.exe") -ArgumentList "--init-setup" -WorkingDirectory $smoke -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($p.ExitCode)" }
-          if (-not (Test-Path (Join-Path $smoke "settings.db"))) { throw "settings.db was not created during EXE smoke test" }
+          & $smokePy $smokeApp --init-setup
+          if ($LASTEXITCODE -ne 0) { throw "Runtime --init-setup smoke test failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path (Join-Path $smoke "settings.db"))) { throw "settings.db was not created during smoke test" }
           if (Test-Path (Join-Path $smoke "shared_files")) { throw "Unexpected shared_files folder created during smoke test" }
           Remove-Item -Recurse -Force $smoke
 
-          # Package clean onedir archive: noranas-<TAG>/NoraNAS.exe + noranas-<TAG>/_internal/
-          $stage = "stage_win\noranas-$($env:TAG)"
-          New-Item -ItemType Directory -Path "out_win", $stage -Force | Out-Null
-          Copy-Item -Path "dist\NoraNAS\*" -Destination $stage -Recurse -Force
           Compress-Archive -Path $stage -DestinationPath "out_win\noranas-$($env:TAG)-windows.zip" -CompressionLevel Optimal
           Get-ChildItem out_win | Format-Table Name, Length
 

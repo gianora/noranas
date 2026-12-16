@@ -6,7 +6,7 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ## [3.1.5] - 2026-12-16
 ### Aplikasi Windows Siap Pakai & Pengalaman System Tray
-* **Aplikasi Windows Tanpa Perlu Python**: Pemasangan di Windows kini langsung berbentuk aplikasi `NoraNAS.exe` siap pakai dengan folder instalasi yang rapi, tanpa perlu memasang Python terlebih dahulu.
+* **Aplikasi Windows Siap Pakai Tanpa Install Python**: Paket Windows kini membawa runtime resmi bawaan dengan folder instalasi yang rapi, langsung jalan di System Tray tanpa perlu memasang Python terlebih dahulu.
 * **Jalan Otomatis Saat Login & Akses LAN Windows**: Mendukung opsi auto-start saat komputer dinyalakan serta pengaturan izin akses jaringan lokal di Windows.
 * **Tombol Restart di System Tray**: Klik kanan ikon tray Windows kini menyediakan menu **Restart NoraNAS** untuk menerapkan perubahan pengaturan dengan cepat.
 * **Buka Langsung Tanpa Ikon Ganda**: Membuka aplikasi saat NoraNAS sudah aktif akan langsung membuka halaman portal di browser tanpa membuat ikon tray ganda.
