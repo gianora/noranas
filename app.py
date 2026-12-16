@@ -30,8 +30,21 @@ from datetime import datetime, timedelta
 if platform.system() == "Windows":
     import winreg 
 
-# Setup logging
-logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s", level=logging.INFO)
+# Setup logging (safe under pythonw.exe where stdout/stderr can be None)
+from logging.handlers import RotatingFileHandler
+_LOG_HANDLERS = []
+if sys.stderr is not None:
+    _LOG_HANDLERS.append(logging.StreamHandler(sys.stderr))
+else:
+    try:
+        _log_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        _LOG_HANDLERS.append(RotatingFileHandler(os.path.join(_log_dir, "noranas.log"), maxBytes=1024 * 1024, backupCount=2, encoding="utf-8"))
+        if sys.stdout is None:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    except Exception:
+        pass
+logging.basicConfig(format="%(asctime)s - %(levelname)s - %(message)s", level=logging.INFO, handlers=_LOG_HANDLERS or None)
 
 MAX_FILE_SIZE_MB = 10000
 ENABLE_PUBLIC_SHARE = True 
@@ -10921,14 +10934,22 @@ def create_tray_icon():
             image = Image.new("RGB", (64, 64), (0, 102, 204))
 
     import webbrowser
-    def open_browser(icon_instance, item):
-        webbrowser.open(f"http://localhost:{port}")
+    lan_ip = _detect_lan_ipv4()
+    local_url = f"http://127.0.0.1:{port}"
+    lan_url = f"http://{lan_ip}:{port}" if lan_ip else local_url
 
-    menu = Menu(
-        MenuItem("Open File Station", open_browser, default=True),
-        MenuItem("Exit", exit_app)
-    )
-    icon = Icon("FileServer", image, menu=menu)
+    def open_browser(icon_instance, item):
+        webbrowser.open(local_url)
+
+    def open_lan_browser(icon_instance, item):
+        webbrowser.open(lan_url)
+
+    menu_items = [MenuItem(f"Open NoraNAS ({local_url})", open_browser, default=True)]
+    if lan_ip and host in ("0.0.0.0", lan_ip):
+        menu_items.append(MenuItem(f"Open LAN ({lan_url})", open_lan_browser))
+    menu_items.append(MenuItem("Exit NoraNAS", exit_app))
+
+    icon = Icon("NoraNAS", image, title=f"NoraNAS ({local_url})", menu=Menu(*menu_items))
     icon.run()
 
 def exit_app(icon, item):

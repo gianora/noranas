@@ -4,6 +4,13 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ---
 
+## [3.1.4] - 2026-12-16
+### Mode System Tray Windows Tanpa Jendela CMD
+* **Berjalan Senyap di System Tray (`pythonw.exe`)**: `Start-NoraNAS.bat` dan installer Windows kini menjalankan NoraNAS melalui `pythonw.exe` langsung di Windows System Tray tanpa memunculkan jendela CMD, dengan menu klik kanan **Open NoraNAS** (Lokal & LAN IPv4) serta **Exit NoraNAS**.
+* **Logging File Aman Tanpa Console**: Log server otomatis dicatat ke `noranas.log` (maksimal 1 MB x 2 file rotasi) saat berjalan tanpa jendela console.
+
+---
+
 ## [3.1.3] - 2026-12-16
 ### Tampilan URL Lokal/LAN & Uninstaller Windows
 * **URL Siap Klik Saat Server Berjalan (`127.0.0.1` & IPv4 LAN)**: Saat server terikat ke `0.0.0.0`, log startup `app.py` dan ringkasan `install.ps1` kini menampilkan alamat `http://127.0.0.1:<port>` serta `http://<IPv4-LAN>:<port>` yang langsung bisa dibuka (menggantikan tampilan `0.0.0.0`).

@@ -166,6 +166,7 @@ if ($IsFreshDb) {
 # 5. Create virtual environment & install dependencies (use python -m pip to avoid Windows pip.exe self-lock)
 $VenvDir = Join-Path $InstallDir ".venv"
 $VenvPy  = Join-Path $VenvDir "Scripts\python.exe"
+$VenvPyW = Join-Path $VenvDir "Scripts\pythonw.exe"
 
 if (-not (Test-Path $VenvPy)) {
     Write-Info "Creating Python virtual environment..."
@@ -225,12 +226,13 @@ if ($InitExit -ne 0) {
 }
 Write-Ok "Database initialized securely."
 
-# 7. Create Start & Uninstall batch files (keeps NAS storage data untouched on uninstall)
+# 7. Create Start (System Tray, no CMD popup) & Uninstall batch files
+$TrayExe = if (Test-Path $VenvPyW) { $VenvPyW } else { $VenvPy }
 $LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
 @"
 @echo off
 cd /d "$InstallDir"
-"$VenvPy" "$InstallDir\app.py"
+start "" "$TrayExe" "$InstallDir\app.py"
 "@ | Set-Content -Path $LauncherPath -Encoding ASCII
 
 $UninstallPath = Join-Path $InstallDir "Uninstall-NoraNAS.bat"
@@ -254,7 +256,7 @@ timeout /t 1 /nobreak >nul
 for %%D in (.venv .git nas_modules templates static __pycache__ image) do (
     if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
 )
-for %%F in (app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
+for %%F in (app.py requirements.txt install.sh install.ps1 favicon.svg icon.ico icon.png image.jpg README.md LICENSE CHANGELOG.md SECURITY.md googlee26ff4fdd0988bd5.html settings.db settings.db-wal settings.db-shm shared_links.json shared_upload_links.json noranas.log noranas.log.1 noranas.log.2 Start-NoraNAS.bat .gitignore .gitattributes release.yml) do (
     if exist "$InstallDir\%%F" del /f /q "$InstallDir\%%F"
 )
 echo.
@@ -281,7 +283,7 @@ if ($LanIp) {
 }
 Write-Host "  NAS Root Folder : $NasDir"
 Write-Host "  App Directory   : $InstallDir"
-Write-Host "  Quick Launcher  : $LauncherPath"
+Write-Host "  Quick Launcher  : $LauncherPath (runs in System Tray)"
 Write-Host "  Uninstaller     : $UninstallPath"
 if ($IsFreshDb) {
     Write-Host "  Admin Username  : admin" -ForegroundColor White
@@ -290,9 +292,16 @@ if ($IsFreshDb) {
 Write-Host "==============================================================" -ForegroundColor Green
 Write-Host ""
 
-$StartNow = Read-Host "Start NoraNAS now and open in browser? [Y/n]"
+$StartNow = Read-Host "Start NoraNAS in System Tray now and open in browser? [Y/n]"
 if ([string]::IsNullOrWhiteSpace($StartNow) -or $StartNow -match "^[Yy]$") {
-    Start-Process -FilePath $VenvPy -ArgumentList "`"$InstallDir\app.py`"" -WorkingDirectory $InstallDir
-    Start-Sleep -Seconds 2
+    Start-Process -FilePath $TrayExe -ArgumentList "`"$InstallDir\app.py`"" -WorkingDirectory $InstallDir
+    for ($i = 0; $i -lt 25; $i++) {
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$AppPort/login" -UseBasicParsing -TimeoutSec 1 -ErrorAction Stop
+            if ($resp.StatusCode -eq 200) { break }
+        } catch {
+            Start-Sleep -Milliseconds 300
+        }
+    }
     Start-Process "http://127.0.0.1:$AppPort"
 }
