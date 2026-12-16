@@ -99,7 +99,7 @@
               </div>
               <div class="spec-row">
                 <dt data-i18n="spec_rt_k">Runtime</dt>
-                <dd data-i18n="spec_rt_v">Python 3.9+, SQLite, tanpa Docker</dd>
+                <dd data-i18n="spec_rt_v">Windows EXE mandiri / Linux Python, tanpa Docker</dd>
               </div>
               <div class="spec-row">
                 <dt data-i18n="spec_os_k">Server host</dt>
@@ -345,13 +345,13 @@
             </div>
 
             <div class="os-panel" id="os-panel-windows" role="tabpanel" aria-labelledby="os-tab-windows" hidden>
-              <p class="panel-note" data-i18n="os_win_note">Jalankan di PowerShell untuk memasang dan menyiapkan NoraNAS di Windows 10 atau 11.</p>
+              <p class="panel-note" data-i18n="os_win_note">Jalankan di PowerShell untuk memasang aplikasi mandiri <code>NoraNAS.exe</code> (Windows 10/11) beserta opsi auto-start.</p>
               <div class="command-box">
                 <pre><code id="cmd-windows">irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex</code></pre>
                 <button type="button" class="btn-copy" data-copy-target="cmd-windows" data-i18n="btn_copy_cmd">Copy perintah</button>
               </div>
               <p class="panel-footnote" data-i18n="os_win_foot">
-                Membutuhkan Python 3.9 atau lebih baru yang sudah terdaftar di PATH.
+                Tidak membutuhkan Python — otomatis memasang aplikasi <code>NoraNAS.exe</code> siap pakai di Windows System Tray.
               </p>
             </div>
 
@@ -385,13 +385,13 @@ python app.py</code></pre>
               <li>
                 <a href="https://github.com/gianora/noranas/releases/download/v3.1.5/noranas-v3.1.5-linux.tar.gz" target="_blank" rel="noopener noreferrer">
                   <span>noranas-v3.1.5-linux.tar.gz</span>
-                  <span class="mono-tag">Linux</span>
+                  <span class="mono-tag">Linux · 2.9 MB</span>
                 </a>
               </li>
               <li>
                 <a href="https://github.com/gianora/noranas/releases/download/v3.1.5/noranas-v3.1.5-windows.zip" target="_blank" rel="noopener noreferrer">
                   <span>noranas-v3.1.5-windows.zip</span>
-                  <span class="mono-tag">Windows</span>
+                  <span class="mono-tag">Win EXE · 24 MB</span>
                 </a>
               </li>
               <li>

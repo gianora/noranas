@@ -22,7 +22,7 @@
       spec_mem_k: "Memori idle",
       spec_mem_v: "~40 MB RAM (Ubuntu idle)",
       spec_rt_k: "Runtime",
-      spec_rt_v: "Python 3.9+, SQLite, tanpa Docker",
+      spec_rt_v: "Windows EXE mandiri / Linux Python, tanpa Docker",
       spec_os_k: "Server host",
       spec_client_k: "Akses klien",
       spec_client_v: "Web, Windows, macOS & iOS (SMB)",
@@ -58,8 +58,8 @@
       install_sub: "Pilih sistem operasi server Anda di bawah. Di Ubuntu dan Debian, installer otomatis menyiapkan environment Python, integrasi Samba, aturan UFW, dan service systemd.",
       os_linux_note: "Memasang NoraNAS ke <code>/opt/noranas</code> dan menjalankan service systemd <code>noranas</code> di port <code>5000</code>.",
       os_linux_foot: "Ingin uninstall bersih nanti? Jalankan <code>bash /opt/noranas/install.sh --uninstall</code> (file NAS Anda tidak ikut terhapus).",
-      os_win_note: "Jalankan di PowerShell untuk memasang dan menyiapkan NoraNAS di Windows 10 atau 11.",
-      os_win_foot: "Membutuhkan Python 3.9 atau lebih baru yang sudah terdaftar di PATH.",
+      os_win_note: "Jalankan di PowerShell untuk memasang aplikasi mandiri <code>NoraNAS.exe</code> (Windows 10/11) beserta opsi auto-start.",
+      os_win_foot: "Tidak membutuhkan Python — otomatis memasang aplikasi <code>NoraNAS.exe</code> siap pakai di Windows System Tray.",
       os_manual_note: "Clone dari GitHub, install dependensi Python, lalu jalankan server Waitress secara langsung.",
       os_manual_foot: "Buka <code>http://localhost:5000</code> lalu login memakai akun admin default yang dibuat saat boot pertama.",
       btn_copy_cmd: "Copy perintah",
@@ -144,7 +144,7 @@
       spec_mem_k: "Idle memory",
       spec_mem_v: "~40 MB RAM (Ubuntu idle)",
       spec_rt_k: "Runtime",
-      spec_rt_v: "Python 3.9+, SQLite, no Docker",
+      spec_rt_v: "Standalone Windows EXE / Linux Python, no Docker",
       spec_os_k: "Host platforms",
       spec_client_k: "Client access",
       spec_client_v: "Web, Windows, macOS & iOS (SMB)",
@@ -180,8 +180,8 @@
       install_sub: "Choose your host operating system below. On Ubuntu and Debian, the installer sets up Python dependencies, Samba integration, UFW rules, and a systemd service automatically.",
       os_linux_note: "Installs NoraNAS to <code>/opt/noranas</code> and registers the <code>noranas</code> systemd service on port <code>5000</code>.",
       os_linux_foot: "Need a clean removal later? Run <code>bash /opt/noranas/install.sh --uninstall</code> (your NAS files stay untouched).",
-      os_win_note: "Run in PowerShell to pull and configure NoraNAS on Windows 10 or 11.",
-      os_win_foot: "Requires Python 3.9 or newer available in PATH.",
+      os_win_note: "Run in PowerShell to install the standalone <code>NoraNAS.exe</code> app (Windows 10/11) with optional auto-start.",
+      os_win_foot: "No Python required — installs the standalone <code>NoraNAS.exe</code> app directly into Windows System Tray.",
       os_manual_note: "Clone from GitHub, install Python packages, and launch the Waitress server directly.",
       os_manual_foot: "Open <code>http://localhost:5000</code> and sign in with the default admin credentials created on first boot.",
       btn_copy_cmd: "Copy command",
@@ -258,7 +258,7 @@
 
   const HTML_I18N_KEYS = new Set([
     "cap1_d", "cap2_d", "cap3_d",
-    "os_linux_note", "os_linux_foot", "os_manual_foot",
+    "os_linux_note", "os_linux_foot", "os_win_note", "os_win_foot", "os_manual_foot",
     "win_how", "mac_how"
   ]);
 
