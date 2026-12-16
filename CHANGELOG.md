@@ -4,6 +4,14 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ---
 
+## [3.1.2] - 2026-12-16
+### Perbaikan Installer Windows (`install.ps1`)
+* **Pilihan Folder Instalasi Kustom**: Installer PowerShell kini menanyakan folder instalasi aplikasi (`Application install folder`) dan otomatis memakai direktori tempat PowerShell dibuka (bukan terkunci ke `AppData\Local\NoraNAS`), serta menyarankan subfolder terpisah untuk data NAS agar file sistem aplikasi tidak ikut terbuka di File Station.
+* **Fix Error Upgrade `pip` di Windows**: Mengganti pemanggilan langsung `pip.exe` menjadi `python.exe -m pip install --no-cache-dir` sehingga upgrade `pip` tidak lagi gagal dengan error *To modify pip...* maupun terganggu warning cache lokal.
+* **Penanganan Folder Target yang Sudah Dibuat**: Mendukung instalasi langsung ke folder kustom yang sudah dibuat sebelumnya.
+
+---
+
 ## [3.1.1] - 2026-12-16
 ### Optimasi Memori Linux (~40 MB Idle)
 * **Footprint Memori Lebih Ringan (~40 MB Idle)**: Menambahkan konfigurasi `MALLOC_ARENA_MAX=2` pada service systemd Linux (`install.sh`) dan memuat pustaka pemrosesan gambar (*Pillow*) secara *on-demand* hanya saat thumbnail atau wallpaper diproses.

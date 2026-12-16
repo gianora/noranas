@@ -5,11 +5,9 @@
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 
-$RepoUrl    = if ($env:NORANAS_REPO_URL)    { $env:NORANAS_REPO_URL }    else { "https://github.com/gianora/noranas.git" }
-$Branch     = if ($env:NORANAS_BRANCH)      { $env:NORANAS_BRANCH }      else { "main" }
-$InstallDir = if ($env:NORANAS_INSTALL_DIR) { $env:NORANAS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "NoraNAS" }
-$DefaultNas = if ($env:NORANAS_NAS_DIR)     { $env:NORANAS_NAS_DIR }     else { Join-Path $env:USERPROFILE "NoraNAS_Data" }
-$DefaultPort = if ($env:NORANAS_PORT)       { $env:NORANAS_PORT }        else { "5000" }
+$RepoUrl     = if ($env:NORANAS_REPO_URL)    { $env:NORANAS_REPO_URL }    else { "https://github.com/gianora/noranas.git" }
+$Branch      = if ($env:NORANAS_BRANCH)      { $env:NORANAS_BRANCH }      else { "main" }
+$DefaultPort = if ($env:NORANAS_PORT)        { $env:NORANAS_PORT }        else { "5000" }
 
 function Write-Info($msg) { Write-Host "[INFO] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "[ OK ] $msg" -ForegroundColor Green }
@@ -52,13 +50,44 @@ if (-not $PyCmd) {
 }
 Write-Ok "Found Python via '$PyCmd'."
 
-# 2. Interactive prompts
-$NasInput = Read-Host "1. NAS storage root folder [$DefaultNas]"
-$NasDir = if ([string]::IsNullOrWhiteSpace($NasInput)) { $DefaultNas } else { $NasInput.Trim() }
+# 2. Choose App Installation Directory (respect custom working directory when launched outside system/profile root)
+$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { "" }
+$PwdPath = (Get-Location).Path
+$IsSystemOrHome = ($PwdPath -ieq $env:USERPROFILE) -or ($PwdPath -like "$env:SystemRoot*") -or ($PwdPath -ieq (Join-Path $env:USERPROFILE "Desktop"))
+
+if ($env:NORANAS_INSTALL_DIR) {
+    $DefaultInstallDir = $env:NORANAS_INSTALL_DIR
+} elseif ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "app.py"))) {
+    $DefaultInstallDir = $ScriptDir
+} elseif (-not $IsSystemOrHome) {
+    $DefaultInstallDir = $PwdPath
+} else {
+    $DefaultInstallDir = Join-Path $env:LOCALAPPDATA "NoraNAS"
+}
+
+if ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "app.py")) -and (-not $env:NORANAS_INSTALL_DIR)) {
+    $InstallDir = $ScriptDir
+    Write-Info "Installing in-place inside $InstallDir."
+} else {
+    $InstallInput = Read-Host "1. Application install folder [$DefaultInstallDir]"
+    $InstallDir = if ([string]::IsNullOrWhiteSpace($InstallInput)) { $DefaultInstallDir } else { $InstallInput.Trim().Trim('"') }
+}
+
+$DefaultNas = if ($env:NORANAS_NAS_DIR) { $env:NORANAS_NAS_DIR } else { Join-Path $InstallDir "NAS_Data" }
+while ($true) {
+    $NasInput = Read-Host "2. NAS storage root folder [$DefaultNas]"
+    $NasDir = if ([string]::IsNullOrWhiteSpace($NasInput)) { $DefaultNas } else { $NasInput.Trim().Trim('"') }
+    if ($NasDir.TrimEnd('\','/') -ieq $InstallDir.TrimEnd('\','/')) {
+        Write-Warn "Please choose a separate subfolder for NAS files (e.g. $DefaultNas) so app.py and settings.db are not exposed in File Station."
+        $DefaultNas = Join-Path $InstallDir "NAS_Data"
+        continue
+    }
+    break
+}
 
 $AppPort = $DefaultPort
 while ($true) {
-    $PortInput = Read-Host "2. Web Portal port [$DefaultPort]"
+    $PortInput = Read-Host "3. Web Portal port [$DefaultPort]"
     $PortCand = if ([string]::IsNullOrWhiteSpace($PortInput)) { $DefaultPort } else { $PortInput.Trim() }
     if ($PortCand -match "^\d+$" -and [int]$PortCand -ge 1 -and [int]$PortCand -le 65535) {
         $AppPort = $PortCand
@@ -67,28 +96,37 @@ while ($true) {
     Write-Warn "Port must be a number between 1 and 65535."
 }
 
-# 3. Acquire application files (local folder, git clone, or zip download)
-$ScriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { "" }
-if ($ScriptDir -and (Test-Path (Join-Path $ScriptDir "app.py"))) {
-    $InstallDir = $ScriptDir
-    Write-Info "Installing in-place inside $InstallDir."
+# 3. Acquire application files (in-place, git clone/pull, or zip download)
+if (-not (Test-Path $InstallDir)) {
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+}
+$InstallDir = (Resolve-Path $InstallDir).Path
+
+if ($ScriptDir -and ($InstallDir -ieq (Resolve-Path $ScriptDir).Path) -and (Test-Path (Join-Path $InstallDir "app.py"))) {
+    Write-Info "Using local repository in $InstallDir."
 } elseif (Test-Path (Join-Path $InstallDir ".git")) {
     Write-Info "Updating existing installation in $InstallDir..."
     git -C $InstallDir pull --ff-only origin $Branch
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "Git pull skipped (local modifications present). Continuing with existing files."
+    }
 } else {
-    if (Get-Command git -ErrorAction SilentlyContinue) {
+    $HasItems = (Get-ChildItem -Path $InstallDir -Force -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+    if ((Get-Command git -ErrorAction SilentlyContinue) -and (-not $HasItems)) {
         Write-Info "Cloning repository into $InstallDir..."
         git clone --depth 1 --branch $Branch $RepoUrl $InstallDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "Git clone failed with exit code $LASTEXITCODE"
+        }
     } else {
         $ZipUrl = ($RepoUrl -replace "\.git$", "") + "/archive/refs/heads/$Branch.zip"
-        $TmpZip = Join-Path $env:TEMP "wfs_download.zip"
-        $TmpExt = Join-Path $env:TEMP "wfs_extract"
-        Write-Info "Git not found; downloading ZIP archive from $ZipUrl..."
+        $TmpZip = Join-Path $env:TEMP "noranas_download.zip"
+        $TmpExt = Join-Path $env:TEMP "noranas_extract"
+        Write-Info "Downloading NoraNAS archive into $InstallDir..."
         Invoke-WebRequest -Uri $ZipUrl -OutFile $TmpZip
         if (Test-Path $TmpExt) { Remove-Item -Recurse -Force $TmpExt }
         Expand-Archive -Path $TmpZip -DestinationPath $TmpExt -Force
         $Inner = Get-ChildItem -Path $TmpExt -Directory | Select-Object -First 1
-        if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null }
         Copy-Item -Path (Join-Path $Inner.FullName "*") -Destination $InstallDir -Recurse -Force
         Remove-Item -Force $TmpZip -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $TmpExt -ErrorAction SilentlyContinue
@@ -102,7 +140,7 @@ $IsFreshDb = -not (Test-Path $DbPath)
 $AdminPassword = ""
 if ($IsFreshDb) {
     while ($true) {
-        $sec1 = Read-Host "3. Create new Admin password (username: admin)" -AsSecureString
+        $sec1 = Read-Host "4. Create new Admin password (username: admin)" -AsSecureString
         $b1 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec1)
         $pw1 = [Runtime.InteropServices.Marshal]::PtrToStringAuto($b1)
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b1)
@@ -125,18 +163,26 @@ if ($IsFreshDb) {
     Write-Info "Existing settings.db detected. Keeping current accounts & settings."
 }
 
-# 5. Create virtual environment & install dependencies
+# 5. Create virtual environment & install dependencies (use python -m pip to avoid Windows pip.exe self-lock)
 $VenvDir = Join-Path $InstallDir ".venv"
 $VenvPy  = Join-Path $VenvDir "Scripts\python.exe"
-$VenvPip = Join-Path $VenvDir "Scripts\pip.exe"
 
 if (-not (Test-Path $VenvPy)) {
     Write-Info "Creating Python virtual environment..."
     & $PyCmd -m venv $VenvDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create virtual environment."
+    }
 }
 Write-Info "Installing Python dependencies..."
-& $VenvPip install --quiet --upgrade pip
-& $VenvPip install --quiet -r (Join-Path $InstallDir "requirements.txt")
+& $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet --upgrade pip
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to upgrade pip."
+}
+& $VenvPy -m pip install --no-cache-dir --disable-pip-version-check --quiet -r (Join-Path $InstallDir "requirements.txt")
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to install Python dependencies from requirements.txt."
+}
 Write-Ok "Dependencies installed."
 
 # 6. Prepare NAS folder & initialize settings.db
@@ -172,7 +218,11 @@ if is_fresh and admin_pw:
         db.update_user(admin_u['id'], password=admin_pw)
 "@
 & $VenvPy -c $InitPy
+$InitExit = $LASTEXITCODE
 Remove-Item Env:WFS_INIT_PW -ErrorAction SilentlyContinue
+if ($InitExit -ne 0) {
+    throw "Database initialization failed."
+}
 Write-Ok "Database initialized securely."
 
 # 7. Create launcher batch file
