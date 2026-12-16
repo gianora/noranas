@@ -4,6 +4,15 @@ Semua catatan pembaruan, peningkatan keamanan, penambahan fitur, dan perbaikan a
 
 ---
 
+## [3.1.5] - 2026-12-16
+### Stabilitas Produksi Windows: Anti Double-Launch, Auto-Start, Firewall & Restart Tray
+* **Anti Double-Launch di Windows (`app.py`)**: Jika NoraNAS sudah berjalan pada port aktif dan pengguna menjalankan `Start-NoraNAS.bat` lagi, proses baru langsung membuka browser ke portal aktif lalu keluar bersih tanpa membuat ikon tray ganda/zombie.
+* **Menu `Restart NoraNAS` di System Tray**: Klik kanan ikon tray Windows kini menyediakan tombol **Restart NoraNAS** agar perubahan port/host di Settings dapat diterapkan langsung tanpa mencari file launcher.
+* **Auto-Start Login & Aturan Windows Firewall (`install.ps1`)**: Menambahkan opsi auto-start di folder Startup Windows (otomatis dibersihkan oleh `Uninstall-NoraNAS.bat`), membuka port TCP inbound di Windows Firewall secara otomatis bila dijalankan sebagai Administrator, serta menampilkan perintah izin Firewall bila dijalankan sebagai user biasa.
+* **Panduan Update Aman (`README.md`)**: Menambahkan petunjuk pembaruan 1-baris tanpa menimpa `settings.db` maupun file NAS pengguna.
+
+---
+
 ## [3.1.4] - 2026-12-16
 ### Mode System Tray Windows Tanpa Jendela CMD
 * **Berjalan Senyap di System Tray (`pythonw.exe`)**: `Start-NoraNAS.bat` dan installer Windows kini menjalankan NoraNAS melalui `pythonw.exe` langsung di Windows System Tray tanpa memunculkan jendela CMD, dengan menu klik kanan **Open NoraNAS** (Lokal & LAN IPv4) serta **Exit NoraNAS**.

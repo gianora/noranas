@@ -226,7 +226,7 @@ if ($InitExit -ne 0) {
 }
 Write-Ok "Database initialized securely."
 
-# 7. Create Start (System Tray, no CMD popup) & Uninstall batch files
+# 7. Create Start (System Tray, no CMD popup), optional Startup Shortcut, Firewall rule & Uninstall batch file
 $TrayExe = if (Test-Path $VenvPyW) { $VenvPyW } else { $VenvPy }
 $LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
 @"
@@ -234,6 +234,45 @@ $LauncherPath = Join-Path $InstallDir "Start-NoraNAS.bat"
 cd /d "$InstallDir"
 start "" "$TrayExe" "$InstallDir\app.py"
 "@ | Set-Content -Path $LauncherPath -Encoding ASCII
+
+$StartupDir = [Environment]::GetFolderPath("Startup")
+$StartupLnk = Join-Path $StartupDir "NoraNAS.lnk"
+$AutoStartAns = Read-Host "5. Auto-start NoraNAS in System Tray when Windows logs in? [Y/n]"
+$AutoStartEnabled = $false
+if ([string]::IsNullOrWhiteSpace($AutoStartAns) -or $AutoStartAns -match "^[Yy]$") {
+    try {
+        $WshShell = New-Object -ComObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut($StartupLnk)
+        $Shortcut.TargetPath = $TrayExe
+        $Shortcut.Arguments = "`"$InstallDir\app.py`""
+        $Shortcut.WorkingDirectory = $InstallDir
+        $IconFile = Join-Path $InstallDir "icon.ico"
+        if (Test-Path $IconFile) { $Shortcut.IconLocation = $IconFile }
+        $Shortcut.Description = "NoraNAS Self-Hosted NAS Portal"
+        $Shortcut.Save()
+        $AutoStartEnabled = $true
+        Write-Ok "Auto-start shortcut created in Windows Startup folder."
+    } catch {
+        Write-Warn "Could not create Windows Startup shortcut: $($_.Exception.Message)"
+    }
+}
+
+# Windows Defender Firewall (auto-open port if running as Administrator; otherwise show 1-line tip)
+$FwRuleName = "NoraNAS Web Portal (TCP $AppPort)"
+$FwConfigured = $false
+$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($IsAdmin) {
+    try {
+        $existingFw = Get-NetFirewallRule -DisplayName $FwRuleName -ErrorAction SilentlyContinue
+        if (-not $existingFw) {
+            New-NetFirewallRule -DisplayName $FwRuleName -Direction Inbound -Protocol TCP -LocalPort ([int]$AppPort) -Action Allow -Profile Private,Domain -ErrorAction Stop | Out-Null
+        }
+        $FwConfigured = $true
+        Write-Ok "Windows Firewall inbound rule allowed for port $AppPort/TCP (Private/Domain LAN)."
+    } catch {
+        Write-Warn "Could not configure Windows Firewall automatically: $($_.Exception.Message)"
+    }
+}
 
 $UninstallPath = Join-Path $InstallDir "Uninstall-NoraNAS.bat"
 @"
@@ -252,6 +291,8 @@ if /I not "%CONF%"=="Y" (
     exit /b 0
 )
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { `$_.CommandLine -like '*$InstallDir*app.py*' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }"
+if exist "$StartupLnk" del /f /q "$StartupLnk"
+netsh advfirewall firewall delete rule name="$FwRuleName" >nul 2>&1
 timeout /t 1 /nobreak >nul
 for %%D in (.venv .git nas_modules templates static __pycache__ image) do (
     if exist "$InstallDir\%%D" rmdir /s /q "$InstallDir\%%D"
@@ -283,13 +324,20 @@ if ($LanIp) {
 }
 Write-Host "  NAS Root Folder : $NasDir"
 Write-Host "  App Directory   : $InstallDir"
-Write-Host "  Quick Launcher  : $LauncherPath (runs in System Tray)"
+Write-Host "  Quick Launcher  : $LauncherPath (System Tray)"
+if ($AutoStartEnabled) {
+    Write-Host "  Auto-Start      : Enabled (Windows Startup)"
+}
 Write-Host "  Uninstaller     : $UninstallPath"
 if ($IsFreshDb) {
     Write-Host "  Admin Username  : admin" -ForegroundColor White
     Write-Host "  Admin Password  : (the password you just created)"
 }
 Write-Host "==============================================================" -ForegroundColor Green
+if (-not $FwConfigured) {
+    Write-Warn "If phones/other PCs on LAN cannot open http://${LanIp}:$AppPort, allow port $AppPort once in an Admin PowerShell:"
+    Write-Host "  New-NetFirewallRule -DisplayName `"$FwRuleName`" -Direction Inbound -Protocol TCP -LocalPort $AppPort -Action Allow -Profile Private" -ForegroundColor Gray
+}
 Write-Host ""
 
 $StartNow = Read-Host "Start NoraNAS in System Tray now and open in browser? [Y/n]"

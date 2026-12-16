@@ -10944,9 +10944,22 @@ def create_tray_icon():
     def open_lan_browser(icon_instance, item):
         webbrowser.open(lan_url)
 
+    def restart_app(icon_instance, item):
+        logging.info("Restarting NoraNAS from System Tray...")
+        try:
+            env = dict(os.environ)
+            env["NORANAS_RESTARTING"] = "1"
+            cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
+            subprocess.Popen(cmd, cwd=APP_DIR, env=env)
+        except Exception as exc:
+            logging.error(f"Failed to relaunch NoraNAS: {exc}")
+        icon_instance.stop()
+        os._exit(0)
+
     menu_items = [MenuItem(f"Open NoraNAS ({local_url})", open_browser, default=True)]
     if lan_ip and host in ("0.0.0.0", lan_ip):
         menu_items.append(MenuItem(f"Open LAN ({lan_url})", open_lan_browser))
+    menu_items.append(MenuItem("Restart NoraNAS", restart_app))
     menu_items.append(MenuItem("Exit NoraNAS", exit_app))
 
     icon = Icon("NoraNAS", image, title=f"NoraNAS ({local_url})", menu=Menu(*menu_items))
@@ -13069,7 +13082,31 @@ if "unittest" not in sys.modules and "pytest" not in sys.modules:
     start_telegram_bot_poller()
 
 
+def _is_local_port_open(port_num):
+    try:
+        with socket.create_connection(("127.0.0.1", int(port_num)), timeout=0.35):
+            return True
+    except OSError:
+        return False
+
+
 if __name__ == "__main__":
+    if platform.system() == "Windows":
+        if os.environ.get("NORANAS_RESTARTING") == "1":
+            for _ in range(25):
+                if not _is_local_port_open(port):
+                    break
+                time.sleep(0.2)
+        elif _is_local_port_open(port):
+            logging.info(f"NoraNAS is already running on port {port}; skipping duplicate launch.")
+            if os.environ.get("NORANAS_NO_BROWSER") != "1":
+                try:
+                    import webbrowser
+                    webbrowser.open(f"http://127.0.0.1:{port}")
+                except Exception:
+                    pass
+            sys.exit(0)
+
     start_telegram_bot_poller()
     if platform.system() == "Windows":
         server_thread = threading.Thread(target=run_server, daemon=True)

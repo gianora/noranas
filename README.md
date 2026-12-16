@@ -57,6 +57,12 @@ bash /opt/noranas/install.sh --uninstall
 irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex
 ```
 
+Supports custom installation folders, runs silently in the Windows System Tray (no CMD window), optional auto-start on login, and creates `Uninstall-NoraNAS.bat` (keeps your NAS files untouched).
+
+### Updating NoraNAS (Keeps Data & Settings Safe)
+
+Re-run the same 1-line installer command above on Ubuntu/Debian or Windows. Existing accounts, permissions (`settings.db`), and all NAS files are preserved automatically.
+
 ### Manual Run (Any OS)
 
 If you already cloned the repository and have Python 3.9+ installed:
