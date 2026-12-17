@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NoraNAS | Self-Hosted NAS &amp; Samba Manager untuk Ubuntu dan Windows</title>
-  <meta name="description" content="Ubah mini PC Ubuntu, laptop lama, atau PC Windows menjadi server NAS berbasis browser dengan Samba Share auto-sync, akses folder per departemen, multi-disk SSD/HDD, link upload tamu, dan alert Telegram.">
+  <title>NoraNAS | Self-Hosted NAS &amp; Samba Manager untuk Ubuntu dan Debian</title>
+  <meta name="description" content="Ubah mini PC Ubuntu, Debian, atau laptop lama menjadi server NAS berbasis browser dengan Samba Share auto-sync, akses folder per departemen, multi-disk SSD/HDD, link upload tamu, dan alert Telegram.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://gianora.github.io/noranas/">
   <meta name="theme-color" content="#0c1018">
@@ -77,9 +77,9 @@
       <div class="container">
         <div class="hero-top">
           <div class="hero-copy">
-            <h1 data-i18n="hero_title">Self-hosted NAS dan Samba Manager untuk Ubuntu dan Windows.</h1>
+            <h1 data-i18n="hero_title">Self-hosted NAS dan Samba Manager untuk Ubuntu dan Debian.</h1>
             <p class="hero-lead" data-i18n="hero_lead">
-              Ubah mini PC Ubuntu, laptop lama, atau PC Windows menjadi file server berbasis browser tanpa Docker. Atur Samba share, hak akses folder per departemen, penyimpanan multi-disk SSD dan HDD, serta notifikasi Telegram dari satu aplikasi Python yang ringan.
+              Ubah mini PC Ubuntu, server Debian, atau laptop lama menjadi file server berbasis browser tanpa Docker. Atur Samba share, hak akses folder per departemen, penyimpanan multi-disk SSD dan HDD, serta notifikasi Telegram dari satu aplikasi Python yang ringan.
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="#install" data-i18n="cta_install">Install di Ubuntu</a>
@@ -99,11 +99,11 @@
               </div>
               <div class="spec-row">
                 <dt data-i18n="spec_rt_k">Runtime</dt>
-                <dd data-i18n="spec_rt_v">Paket Windows siap pakai / Linux Python, tanpa Docker</dd>
+                <dd data-i18n="spec_rt_v">Python 3.9+, SQLite, tanpa Docker</dd>
               </div>
               <div class="spec-row">
                 <dt data-i18n="spec_os_k">Server host</dt>
-                <dd>Ubuntu / Debian Linux, Windows</dd>
+                <dd>Ubuntu / Debian Linux</dd>
               </div>
               <div class="spec-row">
                 <dt data-i18n="spec_client_k">Akses klien</dt>
@@ -329,7 +329,6 @@
           <div class="install-panel">
             <div class="os-tabs" role="tablist" aria-label="Sistem operasi instalasi">
               <button type="button" class="os-tab is-active" role="tab" id="os-tab-linux" aria-selected="true" aria-controls="os-panel-linux" data-os="linux">Ubuntu / Debian</button>
-              <button type="button" class="os-tab" role="tab" id="os-tab-windows" aria-selected="false" aria-controls="os-panel-windows" tabindex="-1" data-os="windows">Windows PowerShell</button>
               <button type="button" class="os-tab" role="tab" id="os-tab-manual" aria-selected="false" aria-controls="os-panel-manual" tabindex="-1" data-os="manual">Manual Python</button>
             </div>
 
@@ -341,17 +340,6 @@
               </div>
               <p class="panel-footnote" data-i18n="os_linux_foot">
                 Ingin uninstall bersih nanti? Jalankan <code>bash /opt/noranas/install.sh --uninstall</code> (file NAS Anda tidak ikut terhapus).
-              </p>
-            </div>
-
-            <div class="os-panel" id="os-panel-windows" role="tabpanel" aria-labelledby="os-tab-windows" hidden>
-              <p class="panel-note" data-i18n="os_win_note">Jalankan di PowerShell untuk memasang aplikasi mandiri <strong>NoraNAS</strong> (Windows 10/11) beserta opsi auto-start.</p>
-              <div class="command-box">
-                <pre><code id="cmd-windows">irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex</code></pre>
-                <button type="button" class="btn-copy" data-copy-target="cmd-windows" data-i18n="btn_copy_cmd">Copy perintah</button>
-              </div>
-              <p class="panel-footnote" data-i18n="os_win_foot">
-                Tidak membutuhkan Python — otomatis memasang aplikasi <strong>NoraNAS</strong> siap pakai di Windows System Tray.
               </p>
             </div>
 
@@ -386,12 +374,6 @@ python app.py</code></pre>
                 <a href="https://github.com/gianora/noranas/releases/download/v3.1.5/noranas-v3.1.5-linux.tar.gz" target="_blank" rel="noopener noreferrer">
                   <span>noranas-v3.1.5-linux.tar.gz</span>
                   <span class="mono-tag">Linux · 2.9 MB</span>
-                </a>
-              </li>
-              <li>
-                <a href="https://github.com/gianora/noranas/releases/download/v3.1.5/noranas-v3.1.5-windows.zip" target="_blank" rel="noopener noreferrer">
-                  <span>noranas-v3.1.5-windows.zip</span>
-                  <span class="mono-tag">Windows</span>
                 </a>
               </li>
               <li>

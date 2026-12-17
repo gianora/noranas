@@ -1,12 +1,12 @@
 # NoraNAS
 
-**Turn any Ubuntu PC, mini server, or Windows machine into a personal Web & Samba NAS in 60 seconds.**
+**Turn any Ubuntu or Debian PC or mini server into a personal Web & Samba NAS in 60 seconds.**
 
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Ubuntu%20%7C%20Debian%20%7C%20Windows-blue.svg)]()
+[![Platform](https://img.shields.io/badge/platform-Ubuntu%20%7C%20Debian-blue.svg)]()
 [![Python](https://img.shields.io/badge/python-3.9%2B-informational.svg)](https://www.python.org/)
 
-NoraNAS is a lightweight, self-hosted file sharing portal and Samba manager. Unlike full-OS NAS systems that require wiping your server, NoraNAS installs directly on top of your existing Ubuntu or Windows system using minimal memory (~40 MB RAM idle on Ubuntu Linux).
+NoraNAS is a lightweight, self-hosted file sharing portal and Samba manager. Unlike full-OS NAS systems that require wiping your server, NoraNAS installs directly on top of your existing Ubuntu or Debian system using minimal memory (~40 MB RAM idle on Ubuntu Linux).
 
 Manage your files in the browser, share folders over Windows/macOS network drives (SMB), organize teams and permissions, and assign folders across multiple SSDs and HDDs from one clean interface.
 
@@ -51,17 +51,9 @@ To uninstall later without touching your NAS files:
 bash /opt/noranas/install.sh --uninstall
 ```
 
-### Windows (PowerShell)
-
-```powershell
-irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex
-```
-
-Supports custom installation folders, runs silently in the Windows System Tray (no CMD window), optional auto-start on login, and creates `Uninstall-NoraNAS.bat` (keeps your NAS files untouched).
-
 ### Updating NoraNAS (Keeps Data & Settings Safe)
 
-Re-run the same 1-line installer command above on Ubuntu/Debian or Windows. Existing accounts, permissions (`settings.db`), and all NAS files are preserved automatically.
+Re-run the same 1-line installer command above on Ubuntu/Debian. Existing accounts, permissions (`settings.db`), and all NAS files are preserved automatically.
 
 ### Manual Run (Any OS)
 

@@ -39,6 +39,8 @@ jobs:
           path: dist/noranas-*-linux.tar.gz
 
   package-windows:
+    # Temporarily disabled while Windows build is being rebuilt in Rust
+    if: false
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -114,7 +116,7 @@ jobs:
           path: out_win/noranas-*-windows.zip
 
   release:
-    needs: [package-linux, package-windows]
+    needs: [package-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -131,7 +133,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          (cd dist && sha256sum "noranas-${TAG}-linux.tar.gz" "noranas-${TAG}-windows.zip" > SHA256SUMS.txt)
+          (cd dist && sha256sum "noranas-${TAG}-linux.tar.gz" > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Build release notes from CHANGELOG.md
@@ -159,11 +161,7 @@ jobs:
               "\n\n---\n\n"
               "### Quick Install (Ubuntu / Debian Linux)\n"
               "```bash\n"
-              "curl -fsSL https://raw.githubusercontent.com/gianora/noranas/main/install.sh | sudo bash\n"
-              "```\n\n"
-              "### Quick Install (Windows PowerShell)\n"
-              "```powershell\n"
-              "irm https://raw.githubusercontent.com/gianora/noranas/main/install.ps1 | iex\n"
+              "curl -fsSL https://raw.githubusercontent.com/gianora/noranas/main/install.sh | bash\n"
               "```\n\n"
               "### Verification\n"
               "Verify downloaded archives using `SHA256SUMS.txt`.\n"
@@ -181,12 +179,12 @@ jobs:
           set -euo pipefail
           TITLE="NoraNAS ${TAG} (Stable)"
           if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release delete-asset "${TAG}" "noranas-${TAG}-windows.zip" --yes 2>/dev/null || true
             gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/release_notes.md --latest
-            gh release upload "${TAG}" dist/noranas-${TAG}-linux.tar.gz dist/noranas-${TAG}-windows.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "${TAG}" dist/noranas-${TAG}-linux.tar.gz dist/SHA256SUMS.txt --clobber
           else
             gh release create "${TAG}" \
               dist/noranas-${TAG}-linux.tar.gz \
-              dist/noranas-${TAG}-windows.zip \
               dist/SHA256SUMS.txt \
               --title "${TITLE}" \
               --notes-file dist/release_notes.md \

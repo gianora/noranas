@@ -3,7 +3,7 @@
 
   const I18N = {
     id: {
-      page_title: "NoraNAS | Self-Hosted NAS & Samba Manager untuk Ubuntu dan Windows",
+      page_title: "NoraNAS | Self-Hosted NAS & Samba Manager untuk Ubuntu dan Debian",
       skip: "Langsung ke konten utama",
       nav_screens: "Tampilan",
       nav_capabilities: "Fitur Utama",
@@ -14,15 +14,15 @@
       mnav_install: "Perintah Install",
       mnav_connect: "Koneksi Windows, macOS & iOS",
       mnav_github: "Repository GitHub",
-      hero_title: "Self-hosted NAS dan Samba Manager untuk Ubuntu dan Windows.",
-      hero_lead: "Ubah mini PC Ubuntu, laptop lama, atau PC Windows menjadi file server berbasis browser tanpa Docker. Atur Samba share, hak akses folder per departemen, penyimpanan multi-disk SSD dan HDD, serta notifikasi Telegram dari satu aplikasi Python yang ringan.",
+      hero_title: "Self-hosted NAS dan Samba Manager untuk Ubuntu dan Debian.",
+      hero_lead: "Ubah mini PC Ubuntu, server Debian, atau laptop lama menjadi file server berbasis browser tanpa Docker. Atur Samba share, hak akses folder per departemen, penyimpanan multi-disk SSD dan HDD, serta notifikasi Telegram dari satu aplikasi Python yang ringan.",
       cta_install: "Install di Ubuntu",
       cta_download: "Download v3.1.5",
       spec_license: "Lisensi MIT",
       spec_mem_k: "Memori idle",
       spec_mem_v: "~40 MB RAM (Ubuntu idle)",
       spec_rt_k: "Runtime",
-      spec_rt_v: "Paket Windows siap pakai / Linux Python, tanpa Docker",
+      spec_rt_v: "Python 3.9+, SQLite, tanpa Docker",
       spec_os_k: "Server host",
       spec_client_k: "Akses klien",
       spec_client_v: "Web, Windows, macOS & iOS (SMB)",
@@ -58,8 +58,6 @@
       install_sub: "Pilih sistem operasi server Anda di bawah. Di Ubuntu dan Debian, installer otomatis menyiapkan environment Python, integrasi Samba, aturan UFW, dan service systemd.",
       os_linux_note: "Memasang NoraNAS ke <code>/opt/noranas</code> dan menjalankan service systemd <code>noranas</code> di port <code>5000</code>.",
       os_linux_foot: "Ingin uninstall bersih nanti? Jalankan <code>bash /opt/noranas/install.sh --uninstall</code> (file NAS Anda tidak ikut terhapus).",
-      os_win_note: "Jalankan di PowerShell untuk memasang aplikasi mandiri <strong>NoraNAS</strong> (Windows 10/11) beserta opsi auto-start.",
-      os_win_foot: "Tidak membutuhkan Python — otomatis memasang aplikasi <strong>NoraNAS</strong> siap pakai di Windows System Tray.",
       os_manual_note: "Clone dari GitHub, install dependensi Python, lalu jalankan server Waitress secara langsung.",
       os_manual_foot: "Buka <code>http://localhost:5000</code> lalu login memakai akun admin default yang dibuat saat boot pertama.",
       btn_copy_cmd: "Copy perintah",
@@ -125,7 +123,7 @@
       ]
     },
     en: {
-      page_title: "NoraNAS | Self-Hosted NAS & Samba Manager for Ubuntu and Windows",
+      page_title: "NoraNAS | Self-Hosted NAS & Samba Manager for Ubuntu and Debian",
       skip: "Skip to main content",
       nav_screens: "Interface",
       nav_capabilities: "Capabilities",
@@ -136,15 +134,15 @@
       mnav_install: "Install commands",
       mnav_connect: "Connect Windows, macOS & iOS",
       mnav_github: "GitHub repository",
-      hero_title: "Self-hosted NAS and Samba manager for Ubuntu and Windows.",
-      hero_lead: "Turn an Ubuntu mini PC, spare laptop, or Windows host into a browser-managed file server without Docker. Configure Samba shares, department access matrices, multi-disk SSD and HDD storage, and Telegram alerts from one lightweight Python app.",
+      hero_title: "Self-hosted NAS and Samba manager for Ubuntu and Debian.",
+      hero_lead: "Turn an Ubuntu mini PC, Debian server, or spare laptop into a browser-managed file server without Docker. Configure Samba shares, department access matrices, multi-disk SSD and HDD storage, and Telegram alerts from one lightweight Python app.",
       cta_install: "Install on Ubuntu",
       cta_download: "Download v3.1.5",
       spec_license: "MIT Licensed",
       spec_mem_k: "Idle memory",
       spec_mem_v: "~40 MB RAM (Ubuntu idle)",
       spec_rt_k: "Runtime",
-      spec_rt_v: "Standalone Windows package / Linux Python, no Docker",
+      spec_rt_v: "Python 3.9+, SQLite, no Docker",
       spec_os_k: "Host platforms",
       spec_client_k: "Client access",
       spec_client_v: "Web, Windows, macOS & iOS (SMB)",
@@ -180,8 +178,6 @@
       install_sub: "Choose your host operating system below. On Ubuntu and Debian, the installer sets up Python dependencies, Samba integration, UFW rules, and a systemd service automatically.",
       os_linux_note: "Installs NoraNAS to <code>/opt/noranas</code> and registers the <code>noranas</code> systemd service on port <code>5000</code>.",
       os_linux_foot: "Need a clean removal later? Run <code>bash /opt/noranas/install.sh --uninstall</code> (your NAS files stay untouched).",
-      os_win_note: "Run in PowerShell to install the standalone <strong>NoraNAS</strong> app (Windows 10/11) with optional auto-start.",
-      os_win_foot: "No Python required — installs <strong>NoraNAS</strong> directly into Windows System Tray.",
       os_manual_note: "Clone from GitHub, install Python packages, and launch the Waitress server directly.",
       os_manual_foot: "Open <code>http://localhost:5000</code> and sign in with the default admin credentials created on first boot.",
       btn_copy_cmd: "Copy command",
@@ -258,7 +254,7 @@
 
   const HTML_I18N_KEYS = new Set([
     "cap1_d", "cap2_d", "cap3_d",
-    "os_linux_note", "os_linux_foot", "os_win_note", "os_win_foot", "os_manual_foot",
+    "os_linux_note", "os_linux_foot", "os_manual_foot",
     "win_how", "mac_how"
   ]);
 
@@ -478,7 +474,6 @@
   const osTabs = Array.from(document.querySelectorAll(".os-tab"));
   const osPanels = {
     linux: document.getElementById("os-panel-linux"),
-    windows: document.getElementById("os-panel-windows"),
     manual: document.getElementById("os-panel-manual")
   };
 
@@ -491,7 +486,9 @@
       btn.tabIndex = selected ? 0 : -1;
     });
     Object.keys(osPanels).forEach(function (panelKey) {
-      osPanels[panelKey].hidden = panelKey !== key;
+      if (osPanels[panelKey]) {
+        osPanels[panelKey].hidden = panelKey !== key;
+      }
     });
   }
 
