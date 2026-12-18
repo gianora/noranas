@@ -1,9 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://gianora.github.io/noranas/</loc>
     <lastmod>2026-12-18</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://gianora.github.io/noranas/assets/01-portal.jpg</image:loc>
+      <image:title>NoraNAS Home Portal - live CPU, RAM, Network and Storage dashboard</image:title>
+      <image:caption>NoraNAS self-hosted NAS portal built in Rust</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gianora.github.io/noranas/assets/02-files.jpg</image:loc>
+      <image:title>NoraNAS File Station - web file manager</image:title>
+      <image:caption>Upload, manage, compress, preview, copy, move, and share files from the browser</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gianora.github.io/noranas/assets/03-samba.jpg</image:loc>
+      <image:title>NoraNAS Samba Share Manager</image:title>
+      <image:caption>Manage SMB shares, users, active clients, and smb.conf from one page</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gianora.github.io/noranas/assets/04-users.jpg</image:loc>
+      <image:title>NoraNAS Users, Departments and Access Matrix</image:title>
+      <image:caption>Department-based ACLs for web and Samba access</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://gianora.github.io/noranas/assets/05-storage.jpg</image:loc>
+      <image:title>NoraNAS Storage and Quotas - SSD and HDD Disk Inspector</image:title>
+      <image:caption>Multi-disk storage management with bind mount helper</image:caption>
+    </image:image>
   </url>
 </urlset>
