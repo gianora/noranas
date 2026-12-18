@@ -1,0 +1,13 @@
+{
+  "name": "NoraNAS",
+  "short_name": "NoraNAS",
+  "description": "Self-hosted NAS & Samba manager built in Rust",
+  "start_url": "/noranas/",
+  "display": "standalone",
+  "background_color": "#0c1018",
+  "theme_color": "#0c1018",
+  "icons": [
+    { "src": "/noranas/assets/favicon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/noranas/assets/favicon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
