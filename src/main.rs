@@ -21,6 +21,7 @@ mod integration_tests;
 mod routes;
 mod samba;
 mod telegram;
+mod telegram_bot;
 mod templates;
 #[cfg(windows)]
 mod tray;
@@ -455,6 +456,8 @@ fn main() {
 
     let effective_storage = state.effective_storage_dir();
     let _ = std::fs::create_dir_all(&effective_storage);
+
+    telegram_bot::spawn_bot_poller(state.clone());
 
     let app = routes::build_router(state, static_dir.clone());
     let addr: SocketAddr = format!("{}:{}", host, port)

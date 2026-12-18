@@ -136,27 +136,27 @@ fn upload_links_path(state: &AppState) -> PathBuf {
     links_dir(state).join("rush_upload_links.json")
 }
 
-fn load_share_links(state: &AppState) -> HashMap<String, ShareLinkRecord> {
+pub(crate) fn load_share_links(state: &AppState) -> HashMap<String, ShareLinkRecord> {
     std::fs::read_to_string(share_links_path(state))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn save_share_links(state: &AppState, map: &HashMap<String, ShareLinkRecord>) {
+pub(crate) fn save_share_links(state: &AppState, map: &HashMap<String, ShareLinkRecord>) {
     if let Ok(txt) = serde_json::to_string_pretty(map) {
         let _ = std::fs::write(share_links_path(state), txt);
     }
 }
 
-fn load_upload_links(state: &AppState) -> HashMap<String, UploadLinkRecord> {
+pub(crate) fn load_upload_links(state: &AppState) -> HashMap<String, UploadLinkRecord> {
     std::fs::read_to_string(upload_links_path(state))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn save_upload_links(state: &AppState, map: &HashMap<String, UploadLinkRecord>) {
+pub(crate) fn save_upload_links(state: &AppState, map: &HashMap<String, UploadLinkRecord>) {
     if let Ok(txt) = serde_json::to_string_pretty(map) {
         let _ = std::fs::write(upload_links_path(state), txt);
     }
@@ -211,17 +211,17 @@ pub fn sync_links_after_move(state: &AppState, old_rel: &str, new_rel: &str) {
     }
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     Local::now().timestamp()
 }
 
-fn fmt_unix(ts: i64) -> String {
+pub(crate) fn fmt_unix(ts: i64) -> String {
     DateTime::from_timestamp(ts, 0)
         .map(|dt| dt.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_else(|| "-".into())
 }
 
-fn compute_share_status(rec: &ShareLinkRecord) -> &'static str {
+pub(crate) fn compute_share_status(rec: &ShareLinkRecord) -> &'static str {
     if rec.disabled {
         "disabled"
     } else if (rec.max_downloads > 0 && rec.downloads >= rec.max_downloads)
@@ -233,7 +233,7 @@ fn compute_share_status(rec: &ShareLinkRecord) -> &'static str {
     }
 }
 
-fn compute_upload_status(rec: &UploadLinkRecord) -> &'static str {
+pub(crate) fn compute_upload_status(rec: &UploadLinkRecord) -> &'static str {
     if rec.used {
         "used"
     } else if rec.disabled {
