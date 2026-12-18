@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Shared Folder - {{ folder_name }}</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
+            color: #e6edf3;
+        }
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 17, 23, 0.6);
+            pointer-events: none;
+            z-index: -1;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(25px) saturate(200%);
+            -webkit-backdrop-filter: blur(25px) saturate(200%);
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 32px 80px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(255,255,255,0.05);
+        }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 relative">
+    <div class="max-w-4xl mx-auto glass-panel rounded-3xl overflow-hidden relative z-10">
+        <div class="bg-slate-900/40 border-b border-white/10 p-4 sm:p-6 text-white flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center min-w-0 flex-1">
+                <div class="w-10 h-10 sm:w-12 sm:h-12 bg-white/10 rounded-xl flex items-center justify-center me-3 sm:me-4 border border-white/5 shrink-0">
+                    <i class="bi bi-folder-fill text-xl sm:text-2xl text-blue-400"></i>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <h1 class="text-base sm:text-xl font-bold break-words leading-snug">{{ folder_name }}</h1>
+                    <p class="text-slate-400 text-xs">Shared Folder</p>
+                </div>
+            </div>
+            <div class="text-right flex gap-4 sm:gap-6 items-center shrink-0">
+                <a href="{{ url_for('zip_folder', token=token, subpath=current_subpath) }}" 
+                   class="js-zip-download inline-flex items-center px-3 py-1.5 bg-white/10 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition-all border border-white/5"
+                   title="Download entire folder as ZIP">
+                    <i class="bi bi-file-zip-fill me-1.5"></i> Download ZIP
+                </a>
+                <div class="hidden sm:block">
+                    <p class="text-xs text-slate-400 uppercase tracking-wider font-semibold">Valid Until</p>
+                    <p class="text-white font-bold">{{ expiry_date }}</p>
+                </div>
+                <div class="hidden sm:block text-right">
+                    <p class="text-xs text-slate-400 uppercase tracking-wider font-semibold">Total Items</p>
+                    <p class="text-white font-bold text-lg leading-tight">{{ items|length }}</p>
+                </div>
+            </div>
+        </div>
+        
+        <div class="p-0">
+            <div class="overflow-x-auto">
+                <table class="w-full text-left">
+                    <thead class="bg-slate-900/30 border-b border-white/5">
+                        <tr>
+                            <th class="px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Name</th>
+                            <th class="px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider text-center">Size</th>
+                            <th class="px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-white/5">
+                        {% if not is_root %}
+                        <tr class="hover:bg-white/5 transition-colors">
+                            <td class="px-4 py-3" colspan="3">
+                                <a href="{{ url_for('public_share', token=token, subpath=parent_subpath) }}" class="flex items-center text-sm font-medium text-blue-400 hover:text-blue-300">
+                                    <i class="bi bi-arrow-up-circle-fill text-lg me-3"></i>
+                                    <span>.. Back</span>
+                                </a>
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% for item in items %}
+                        <tr class="hover:bg-white/5 transition-colors group">
+                            <td class="px-4 py-3">
+                                <div class="flex items-center">
+                                    <div class="w-8 text-lg mr-3 
+                                        {% if item.is_dir %} text-yellow-500
+                                        {% elif item.name.endswith(('.png', '.jpg', '.jpeg', '.gif')) %} text-cyan-400
+                                        {% elif item.name.endswith('.pdf') %} text-red-400
+                                        {% elif item.name.endswith(('.mp4', '.mov', '.avi')) %} text-green-400
+                                        {% elif item.name.endswith(('.zip', '.rar', '.7z')) %} text-orange-400
+                                        {% else %} text-blue-400
+                                        {% endif %}">
+                                        {% if item.is_dir %}<i class="bi bi-folder-fill"></i>
+                                        {% elif item.name.endswith(('.png', '.jpg', '.jpeg', '.gif')) %}<i class="bi bi-file-earmark-image-fill"></i>
+                                        {% elif item.name.endswith('.pdf') %}<i class="bi bi-file-earmark-pdf-fill"></i>
+                                        {% elif item.name.endswith(('.zip', '.rar', '.7z')) %}<i class="bi bi-file-earmark-zip-fill"></i>
+                                        {% else %}<i class="bi bi-file-earmark-text-fill"></i>
+                                        {% endif %}
+                                    </div>
+                                    {% if item.is_dir %}
+                                    <a href="{{ url_for('public_share', token=token, subpath=item.rel_path) }}" class="text-sm font-medium text-slate-200 hover:text-white hover:underline break-all sm:break-normal sm:truncate max-w-[160px] sm:max-w-md">
+                                        {{ item.name }}
+                                    </a>
+                                    {% else %}
+                                    <span class="text-sm font-medium text-slate-300 break-all sm:break-normal sm:truncate max-w-[160px] sm:max-w-md">{{ item.name }}</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td class="px-4 py-3 text-center text-sm text-slate-400 font-mono">
+                                {{ item.size }}
+                            </td>
+                            <td class="px-4 py-3 text-right">
+                                {% if not item.is_dir %}
+                                <a href="{{ url_for('download_from_folder', token=token, filename=item.rel_path) }}" 
+                                   class="js-file-download inline-flex items-center px-3 py-1.5 bg-white/10 hover:bg-blue-600 hover:border-transparent text-slate-200 border border-white/5 rounded-lg text-xs font-bold transition-all duration-200">
+                                    <i class="bi bi-cloud-arrow-down-fill me-1.5"></i> Download
+                                </a>
+                                {% else %}
+                                <a href="{{ url_for('zip_folder', token=token, subpath=item.rel_path) }}" 
+                                   class="js-zip-download inline-flex items-center px-3 py-1.5 bg-white/10 hover:bg-blue-600 hover:border-transparent text-slate-200 border border-white/5 rounded-lg text-xs font-bold transition-all duration-200">
+                                    <i class="bi bi-file-zip-fill me-1.5"></i> Download ZIP
+                                </a>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            
+            {% if not items %}
+            <div class="p-12 text-center">
+                <i class="bi bi-folder2-open text-5xl text-white/20 mb-4 block"></i>
+                <p class="text-slate-400 text-sm">This folder is empty</p>
+            </div>
+            {% endif %}
+            <div class="p-6 bg-slate-900/20 border-t border-white/5 text-center">
+                <p class="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Powered by NoraNAS</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ZIP compression progress overlay -->
+    <div id="zipBusyOverlay" class="fixed inset-0 bg-black/65 hidden items-center justify-center p-4 backdrop-blur-sm" style="z-index:9999;">
+        <div class="glass-panel rounded-2xl w-full max-w-sm p-6 text-center space-y-3">
+            <div class="mx-auto w-12 h-12 rounded-full bg-amber-500/15 border border-amber-400/35 flex items-center justify-center">
+                <div class="w-6 h-6 rounded-full border-2 border-amber-400 border-t-transparent animate-spin"></div>
+            </div>
+            <div class="space-y-1">
+                <h4 class="text-sm font-bold text-white">Compressing Folder to ZIP...</h4>
+                <p id="zipBusySubtitle" class="text-xs text-slate-300 leading-relaxed">Preparing the ZIP archive. This may take a while for large folders. Please wait...</p>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div class="h-full w-1/2 bg-gradient-to-r from-amber-500 to-yellow-300 rounded-full animate-pulse"></div>
+            </div>
+            <p id="zipBusyElapsed" class="text-[11px] font-mono text-slate-400">Elapsed: 0.0s</p>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            const overlay = document.getElementById('zipBusyOverlay');
+            const elapsedEl = document.getElementById('zipBusyElapsed');
+            let timer = null;
+            let startTs = 0;
+
+            function showZipBusy(label) {
+                if (!overlay) return;
+                const sub = document.getElementById('zipBusySubtitle');
+                if (sub && label) {
+                    sub.textContent = 'Compressing "' + label + '" to ZIP. Please wait...';
+                }
+                overlay.classList.remove('hidden');
+                overlay.classList.add('flex');
+                startTs = Date.now();
+                if (elapsedEl) elapsedEl.textContent = 'Elapsed: 0.0s';
+                clearInterval(timer);
+                timer = setInterval(function() {
+                    if (elapsedEl) {
+                        elapsedEl.textContent = 'Elapsed: ' + ((Date.now() - startTs) / 1000).toFixed(1) + 's';
+                    }
+                }, 100);
+            }
+
+            function hideZipBusy() {
+                clearInterval(timer);
+                timer = null;
+                if (overlay) {
+                    overlay.classList.add('hidden');
+                    overlay.classList.remove('flex');
+                }
+            }
+
+            const maxDownloads = {{ max_downloads or 0 }};
+            let sharePollTimer = null;
+
+            function watchShareExpiry() {
+                if (!(maxDownloads > 0)) return;
+                clearInterval(sharePollTimer);
+                const started = Date.now();
+                sharePollTimer = setInterval(function() {
+                    fetch(window.location.pathname + '?_=' + Date.now(), {
+                        cache: 'no-store',
+                        credentials: 'same-origin'
+                    }).then(function(r) {
+                        if (r.status === 410 || r.status === 403 || r.status === 404) {
+                            clearInterval(sharePollTimer);
+                            setTimeout(function() { window.location.reload(); }, 900);
+                        }
+                    }).catch(function() {});
+                    if (Date.now() - started > 30000) clearInterval(sharePollTimer);
+                }, 400);
+            }
+
+            document.querySelectorAll('.js-file-download').forEach(function(link) {
+                link.addEventListener('click', function() {
+                    watchShareExpiry();
+                });
+            });
+
+            document.querySelectorAll('.js-zip-download').forEach(function(link) {
+                link.addEventListener('click', function() {
+                    const label = (this.closest('tr')?.querySelector('a, span')?.textContent || '').trim();
+                    showZipBusy(label || 'folder');
+                    watchShareExpiry();
+                    // The browser keeps this page visible while the ZIP downloads.
+                    setTimeout(hideZipBusy, 1500);
+                });
+            });
+
+            window.addEventListener('focus', function() {
+                setTimeout(hideZipBusy, 800);
+            });
+        })();
+    </script>
+</body>
+</html>

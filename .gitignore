@@ -1,0 +1,34 @@
+# Rust build outputs
+/target/
+/dist/
+**/*.rs.bk
+
+# NoraNAS runtime data & hidden system files
+/.noranas/
+/NAS_Data/
+*.db
+*.db-wal
+*.db-shm
+.secret_key
+.bootstrap_credentials
+.rush_secret_key
+rush_shared_files/
+rush_shared_links.json
+rush_upload_links.json
+
+# Self-updater staging / rollback artifacts
+*.exe.new
+*.exe.old
+
+# Large local promo renders (landing page strips these during deploy)
+web-dashboard/*.mp4
+
+# Local promo film project (not part of the NoraNAS app repository)
+/noranas-promo/
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

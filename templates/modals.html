@@ -1,0 +1,1475 @@
+<style>
+/* Glass Modals */
+.modal-glass {
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(25px) saturate(200%);
+    -webkit-backdrop-filter: blur(25px) saturate(200%);
+    border: 1px solid rgba(255,255,255,0.1);
+    box-shadow: 0 40px 80px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(255,255,255,0.05);
+}
+.modal-header {
+    background: rgba(255,255,255,0.04);
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+    padding: 14px 20px;
+}
+.modal-body { padding: 20px; }
+.modal-footer {
+    background: rgba(0,0,0,0.2);
+    border-top: 1px solid rgba(255,255,255,0.06);
+    padding: 14px 20px;
+}
+.modal-input {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.12);
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 10px 14px;
+    width: 100%;
+    font-size: 13px;
+    transition: all 0.2s;
+}
+.modal-input:focus {
+    border-color: #5865f2;
+    box-shadow: 0 0 0 2px rgba(88,101,242,0.25);
+    background: rgba(255,255,255,0.08);
+}
+.modal-input:focus-visible {
+    outline: 2px solid #5865f2;
+    outline-offset: 1px;
+}
+.modal-input::placeholder { color: #8b949e; }
+.modal-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #94a3b8;
+    margin-bottom: 6px;
+}
+.modal-input-group {
+    display: flex;
+    align-items: center;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 8px;
+    overflow: hidden;
+    transition: all 0.2s;
+}
+.modal-input-group:focus-within {
+    border-color: #5865f2;
+    box-shadow: 0 0 0 2px rgba(88,101,242,0.25);
+}
+.modal-input-group .group-icon {
+    padding: 10px 12px;
+    color: #5865f2;
+    border-right: 1px solid rgba(255,255,255,0.08);
+    flex-shrink: 0;
+}
+.modal-input-group input, .modal-input-group textarea {
+    background: transparent;
+    border: none;
+    color: #e2e8f0;
+    padding: 10px 14px;
+    font-size: 13px;
+    flex: 1;
+}
+.modal-input-group input:focus-visible, .modal-input-group textarea:focus-visible {
+    outline: none;
+}
+.modal-input-group input::placeholder { color: #8b949e; }
+.modal-btn-cancel {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: #c9d1d9;
+    padding: 9px 18px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+.modal-btn-cancel:hover { background: rgba(255,255,255,0.1); }
+.modal-btn-primary {
+    padding: 9px 18px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+    color: white;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.modal-btn-darkglass {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.modal-btn-darkglass:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.26);
+    color: #ffffff;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    transform: translateY(-1.5px);
+}
+.modal-btn-darkglass:hover i {
+    color: #ffffff;
+}
+.modal-btn-darkglass:active {
+    background: rgba(255, 255, 255, 0.09);
+    transform: translateY(0) scale(0.99);
+}
+.modal-btn-darkglass:focus-visible {
+    outline: 2px solid #94a3b8;
+    outline-offset: 2px;
+}
+
+.modal-info-box {
+    background: rgba(88,101,242,0.08);
+    border: 1px solid rgba(88,101,242,0.2);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12px;
+    color: #a5b4fc;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+.modal-info-box.warning {
+    background: rgba(245,158,11,0.08);
+    border-color: rgba(245,158,11,0.2);
+    color: #fcd34d;
+}
+</style>
+
+<!-- Folder Stats Modal -->
+<div id="folderStatsModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-2xl flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-pie-chart-fill text-base" style="color:#ec4899;"></i>Folder Statistics</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('folderStatsModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto">
+      <!-- Summary Cards -->
+      <div class="grid grid-cols-3 gap-3 mb-6">
+          <div class="bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center">
+              <i class="bi bi-file-earmark-fill text-xl mb-1" style="color:#6366f1;"></i>
+              <span class="text-xs text-slate-400 font-medium">Files</span>
+              <span id="statsTotalFiles" class="text-lg font-bold text-white">0</span>
+          </div>
+          <div class="bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center">
+              <i class="bi bi-folder-fill text-xl mb-1" style="color:#f59e0b;"></i>
+              <span class="text-xs text-slate-400 font-medium">Folders</span>
+              <span id="statsTotalFolders" class="text-lg font-bold text-white">0</span>
+          </div>
+          <div class="bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center">
+              <i class="bi bi-hdd-fill text-xl mb-1" style="color:#10b981;"></i>
+              <span id="statsTotalSizeLabel" class="text-xs text-slate-400 font-medium">Total Size</span>
+              <span id="statsTotalSize" class="text-lg font-bold text-white">0 B</span>
+          </div>
+      </div>
+      <!-- Charts -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="flex flex-col items-center bg-white/5 border border-white/10 rounded-xl p-4">
+              <h6 class="text-xs font-bold uppercase tracking-widest mb-3" style="color:#a5b4fc;">File Types (Count)</h6>
+              <div class="relative w-full flex justify-center" style="height:200px;">
+                  <canvas id="fileCountChart"></canvas>
+              </div>
+          </div>
+          <div class="flex flex-col items-center bg-white/5 border border-white/10 rounded-xl p-4">
+              <h6 class="text-xs font-bold uppercase tracking-widest mb-3" style="color:#a5b4fc;">Storage Usage</h6>
+              <div class="relative w-full flex items-center justify-center" style="height:200px;">
+                  <canvas id="fileSizeChart"></canvas>
+                  <div id="fileSizeEmptyMsg" class="hidden text-xs text-slate-400 text-center py-8">
+                      <i class="bi bi-inbox text-2xl mb-1 text-slate-500 block"></i>
+                      <span>Empty folder / 0 B</span>
+                  </div>
+              </div>
+          </div>
+      </div>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('folderStatsModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Upload Modal -->
+<div id="uploadModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-lg flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-cloud-arrow-up-fill text-base" style="color:#5865f2;"></i>Upload File</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('uploadModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-4">
+      <form action="/upload" method="post" enctype="multipart/form-data" id="uploadForm">
+          <div class="mb-4">
+              <label class="modal-label">Choose file(s), folder, or drag & drop:</label>
+              <div id="dropZone" class="rounded-xl p-5 text-center relative transition-all" style="border: 2px dashed rgba(255,255,255,0.12);background:rgba(255,255,255,0.02);">
+                  <input type="file" name="file" id="fileInput" class="hidden" multiple>
+                  <input type="file" id="folderInput" class="hidden" webkitdirectory directory multiple>
+                  <div class="flex flex-col items-center justify-center space-y-2">
+                      <i class="bi bi-cloud-arrow-up text-3xl" style="color:#5865f2;"></i>
+                      <p class="text-xs sm:text-sm font-medium text-slate-300" id="fileSelectedName">Drag & drop files or folders here</p>
+                      <p class="text-[11px]" style="color:#8b949e;">Supports multiple files and full nested directory trees</p>
+                      <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <button type="button" onclick="document.getElementById('fileInput').click()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 transition-colors flex items-center gap-1.5">
+                              <i class="bi bi-file-earmark-plus"></i><span>Select Files</span>
+                          </button>
+                          <button type="button" onclick="document.getElementById('folderInput').click()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors flex items-center gap-1.5">
+                              <i class="bi bi-folder-plus"></i><span>Select Folder</span>
+                          </button>
+                      </div>
+                  </div>
+              </div>
+              <div id="selectedFilesContainer" class="mt-3 hidden space-y-2">
+                  <div class="flex justify-between items-center text-xs font-semibold px-1" style="color:#94a3b8;">
+                      <span>Selected Queue</span>
+                      <div class="flex items-center gap-2">
+                          <span id="selectedFilesCount" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-white font-mono">0 files</span>
+                          <button type="button" onclick="clearPendingUploadItems()" class="text-[11px] text-rose-400 hover:text-rose-300 transition-colors">Clear</button>
+                      </div>
+                  </div>
+                  <div id="selectedFilesList" class="max-h-40 overflow-y-auto space-y-1.5 pr-1"></div>
+              </div>
+          </div>
+          {% if is_admin %}
+          <div class="mb-4">
+              <label class="modal-label" for="pinInput">Upload PIN</label>
+              <div class="modal-input-group">
+                  <span class="group-icon"><i class="bi bi-key-fill text-sm"></i></span>
+                  <input type="password" name="pin" id="pinInput" placeholder="Enter Upload PIN" required>
+              </div>
+          </div>
+          {% endif %}
+          <input type="hidden" name="target_path" value="{{ req_path }}">
+          <div id="progressContainer" class="mt-2 hidden p-4 rounded-xl" style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);">
+              <div class="flex justify-between items-center text-xs mb-1.5">
+                  <span id="currentUploadFileName" class="font-medium text-slate-200 truncate max-w-[62%]">Uploading...</span>
+                  <div class="flex items-center gap-2 shrink-0">
+                      <span id="uploadFileCounter" class="text-[11px] font-mono text-indigo-400">1 of 1</span>
+                      <button type="button" onclick="closeModal('uploadModal')" class="text-[10px] px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 transition-colors" title="Continue browsing while upload runs in bottom-right dock">Minimize</button>
+                  </div>
+              </div>
+              <p class="mb-2 text-center text-xs font-medium" style="color:#7d8590;" id="progressText">Uploading... 0%</p>
+              <div class="w-full rounded-full h-1.5 overflow-hidden" style="background:rgba(255,255,255,0.08);">
+                  <div id="progressBar" class="h-1.5 rounded-full transition-all duration-300" style="width: 0%;background:linear-gradient(90deg,#5865f2,#818cf8);box-shadow:0 0 10px rgba(88,101,242,0.5);"></div>
+              </div>
+          </div>
+      </form>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('uploadModal')" id="btnCancelUpload">Cancel</button>
+      <button type="submit" form="uploadForm" class="modal-btn-primary" style="background:linear-gradient(135deg,#5865f2,#818cf8);box-shadow:0 4px 15px rgba(88,101,242,0.3);" id="btnStartUpload"><i class="bi bi-upload text-xs"></i> Start Upload</button>
+    </div>
+  </div>
+</div>
+
+<!-- Create Folder Modal -->
+<div id="createFolderModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-md flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-folder-plus text-base" style="color:#10b981;"></i>Create New Folder</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('createFolderModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-4">
+      <form action="{{ url_for('new_folder') }}" method="post" id="createFolderForm">
+          <div class="mb-4">
+              <label class="modal-label" for="folderNameInput">Folder Name</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#f59e0b;"><i class="bi bi-folder text-sm"></i></span>
+                  <input type="text" name="folder_name" id="folderNameInput" placeholder="Enter folder name" required>
+              </div>
+          </div>
+          <div class="mb-4 edit-pin-wrapper" {% if session.get('edit_mode_active') or not is_admin %} style="display: none !important;" {% endif %}>
+              <label class="modal-label" for="folderPinInput">Edit PIN</label>
+              <div class="modal-input-group">
+                  <span class="group-icon"><i class="bi bi-shield-lock text-sm"></i></span>
+                  <input type="password" name="pin" class="edit-pin-field" id="folderPinInput" placeholder="Enter Edit PIN"
+                          {% if is_admin and not session.get('edit_mode_active') %} required {% endif %}>
+              </div>
+          </div>
+          <input type="hidden" name="target_path" value="{{ req_path }}">
+      </form>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('createFolderModal')">Cancel</button>
+      <button type="submit" form="createFolderForm" class="modal-btn-primary" style="background:linear-gradient(135deg,#10b981,#34d399);box-shadow:0 4px 15px rgba(16,185,129,0.3);"><i class="bi bi-plus-lg text-xs"></i> Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- Move Modal -->
+<div id="moveModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-4xl flex flex-col max-h-[85vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-arrows-move text-base" style="color:#14b8a6;"></i>Move File/Folder</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('moveModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto flex-1 flex flex-col">
+      <form action="{{ url_for('move_file') }}" method="post" id="moveForm" class="h-full flex flex-col gap-4">
+          <input type="hidden" name="source_path" id="moveSourcePath">
+          <div>
+              <h6 class="modal-label flex items-center gap-1.5 mb-2"><i class="bi bi-folder2-open" style="color:#14b8a6;"></i> Select Destination Folder:</h6>
+              <div class="rounded-xl overflow-hidden overflow-y-auto" style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);min-height:200px;max-height:250px;" id="folderTreeContainer">
+                  <div class="text-center p-4" style="color:#7d8590;"><i class="bi bi-arrow-repeat animate-spin me-2"></i>Loading folders...</div>
+              </div>
+          </div>
+          <div>
+              <label class="modal-label" for="moveDestinationInput">Destination Path</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#14b8a6;"><i class="bi bi-folder2-open text-sm"></i></span>
+                  <input type="text" name="destination_folder" id="moveDestinationInput" placeholder="/" value="{{ req_path if req_path else '/' }}" readonly>
+              </div>
+              <p class="text-xs mt-1.5" style="color:#7d8590;"><i class="bi bi-info-circle me-1"></i>Moving: <strong id="moveTargetName" style="color:#14b8a6;"></strong></p>
+          </div>
+          <div class="edit-pin-wrapper" {% if session.get('edit_mode_active') or not is_admin %} style="display: none !important;" {% endif %}>
+              <label class="modal-label" for="movePinInput">Edit PIN</label>
+              <div class="modal-input-group">
+                  <span class="group-icon"><i class="bi bi-shield-lock text-sm"></i></span>
+                  <input type="password" name="pin" class="edit-pin-field" id="movePinInput" placeholder="Enter Edit PIN"
+                     {% if is_admin and not session.get('edit_mode_active') %} required {% endif %}>
+              </div>
+          </div>
+      </form>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('moveModal')">Cancel</button>
+      <button type="submit" form="moveForm" class="modal-btn-primary" style="background:linear-gradient(135deg,#14b8a6,#2dd4bf);box-shadow:0 4px 15px rgba(20,184,166,0.3);"><i class="bi bi-arrow-right text-xs"></i> Move Item</button>
+    </div>
+  </div>
+</div>
+
+<!-- Compress Modal -->
+<div id="compressModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-md flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-file-zip-fill text-base" style="color:#f59e0b;"></i>Compress to ZIP</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('compressModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-4">
+      <form action="{{ url_for('compress_file') }}" method="post" id="compressForm">
+          <input type="hidden" name="target_path" id="compressTargetPath">
+          <div class="modal-info-box mb-4">
+              <i class="bi bi-info-circle flex-shrink-0 mt-0.5"></i>
+              <span>Compressing file/folder into a ZIP archive in the current directory ({{ req_path if req_path else '/' }}).</span>
+          </div>
+          <div class="mb-4">
+              <label class="modal-label" for="compressOutputName">Archive Filename (.zip)</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#f59e0b;"><i class="bi bi-file-earmark-zip text-sm"></i></span>
+                  <input type="text" name="output_name" id="compressOutputName" required>
+              </div>
+          </div>
+          <div class="edit-pin-wrapper" {% if session.get('edit_mode_active') or not is_admin %} style="display: none !important;" {% endif %}>
+              <label class="modal-label" for="compressPinInput">Edit PIN</label>
+              <div class="modal-input-group">
+                  <span class="group-icon"><i class="bi bi-shield-lock text-sm"></i></span>
+                  <input type="password" name="pin" class="edit-pin-field" id="compressPinInput" placeholder="Enter Edit PIN"
+                          {% if is_admin and not session.get('edit_mode_active') %} required {% endif %}>
+              </div>
+          </div>
+      </form>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('compressModal')">Cancel</button>
+      <button type="submit" id="compressSubmitBtn" form="compressForm" class="modal-btn-primary" style="background:linear-gradient(135deg,#f59e0b,#fbbf24);box-shadow:0 4px 15px rgba(245,158,11,0.3);color:#0d1117;"><i class="bi bi-file-zip-fill text-xs"></i> Compress</button>
+    </div>
+  </div>
+</div>
+
+<!-- ZIP Compress / Extract Progress Overlay -->
+<div id="fsBusyOverlay" class="fixed inset-0 bg-black/75 z-[2000] hidden items-center justify-center p-4 backdrop-blur-sm" role="status" aria-live="polite" aria-busy="true">
+  <div class="modal-glass rounded-2xl w-full max-w-sm p-6 text-center space-y-4 border border-amber-500/35 shadow-2xl">
+    <div class="mx-auto w-14 h-14 rounded-full bg-amber-500/15 border border-amber-400/35 flex items-center justify-center relative">
+      <div class="absolute inset-0 rounded-full border-2 border-amber-400 border-t-transparent animate-spin"></div>
+      <i id="fsBusyIcon" class="bi bi-file-earmark-zip-fill text-xl text-amber-300"></i>
+    </div>
+    <div class="space-y-1.5">
+      <h4 id="fsBusyTitle" class="text-sm font-bold text-white">Compressing to ZIP...</h4>
+      <p id="fsBusySubtitle" class="text-xs text-slate-300 leading-relaxed" style="overflow-wrap:anywhere;">Creating archive. Please keep this page open...</p>
+    </div>
+    <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+      <div id="fsBusyBar" class="h-full bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400 rounded-full transition-all duration-300" style="width: 15%"></div>
+    </div>
+    <div id="fsBusyElapsed" class="text-[11px] font-mono text-slate-400">Elapsed: 0.0s</div>
+  </div>
+</div>
+
+<!-- Extract Modal -->
+<div id="extractModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-md flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-box-seam text-base" style="color:#a78bfa;"></i>Extract ZIP Archive</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('extractModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-4">
+      <form action="{{ url_for('extract_file') }}" method="post" id="extractForm">
+          <input type="hidden" name="archive_path" id="extractTargetPath">
+          <div class="modal-info-box mb-4" style="background:rgba(167,139,250,0.08);border-color:rgba(167,139,250,0.2);color:#c4b5fd;">
+              <i class="bi bi-info-circle flex-shrink-0 mt-0.5"></i>
+              <span>Extracting archive to specified folder relative to shared root ({{ os.path.basename(base_directory) }}).</span>
+          </div>
+          <div class="mb-4">
+              <label class="modal-label" for="extractDestinationInput">Destination Folder</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#a78bfa;"><i class="bi bi-folder2-open text-sm"></i></span>
+                  <input type="text" name="destination_folder" id="extractDestinationInput" required>
+              </div>
+          </div>
+          <div class="edit-pin-wrapper" {% if session.get('edit_mode_active') or not is_admin %} style="display: none !important;" {% endif %}>
+              <label class="modal-label" for="extractPinInput">Edit PIN</label>
+              <div class="modal-input-group">
+                  <span class="group-icon"><i class="bi bi-shield-lock text-sm"></i></span>
+                  <input type="password" name="pin" class="edit-pin-field" id="extractPinInput" placeholder="Enter Edit PIN"
+                          {% if is_admin and not session.get('edit_mode_active') %} required {% endif %}>
+              </div>
+          </div>
+      </form>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('extractModal')">Cancel</button>
+      <button type="submit" form="extractForm" class="modal-btn-primary" style="background:linear-gradient(135deg,#7c3aed,#a78bfa);box-shadow:0 4px 15px rgba(124,58,237,0.3);"><i class="bi bi-box-seam text-xs"></i> Extract</button>
+    </div>
+  </div>
+</div>
+
+<!-- System Stats Modal -->
+<div id="systemStatsModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+    <div class="modal-glass rounded-2xl w-full max-w-2xl flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+        <div class="modal-header flex justify-between items-center rounded-t-2xl">
+            <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-hdd-rack-fill text-base" style="color:#06b6d4;"></i>System Resources</h5>
+            <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('systemStatsModal')"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <div class="flex flex-col overflow-hidden flex-1">
+            <div class="flex gap-1 p-2 shrink-0" style="background:rgba(0,0,0,0.2);border-bottom:1px solid rgba(255,255,255,0.06);">
+                 <button class="px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors" style="background:rgba(6,182,212,0.15);color:#67e8f9;border:1px solid rgba(6,182,212,0.25);" id="tab-overview" onclick="switchTab('overview')">Overview</button>
+                 <button class="px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors" style="color:#7d8590;" id="tab-connections" onclick="switchTab('connections')">Active Connections</button>
+                 <button class="px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors" style="color:#7d8590;" id="tab-eventlog" onclick="switchTab('eventlog')">Activity Log</button>
+            </div>
+            <div id="tab-content-overview" class="p-5 overflow-y-auto flex-1">
+                 <div id="system-stats-content">
+                    <div class="text-center py-10" style="color:#7d8590;"><i class="bi bi-arrow-repeat animate-spin me-2 text-2xl"></i><br>Loading system statistics...</div>
+                 </div>
+            </div>
+            <div id="tab-content-connections" class="p-5 overflow-y-auto flex-1 hidden">
+                <div class="mb-3 flex items-center gap-2">
+                    <label class="text-xs font-semibold" style="color:#7d8590;">Filter:</label>
+                    <select id="connectionFilter" class="rounded-lg px-3 py-1.5 text-xs outline-none" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:#c9d1d9;">
+                        <option value="all">All Connections</option>
+                        <option value="ESTABLISHED">Established</option>
+                        <option value="LISTEN">Listening</option>
+                    </select>
+                </div>
+                <div id="active-connections-content">
+                     <div class="text-center py-10" style="color:#7d8590;"><i class="bi bi-arrow-repeat animate-spin me-2 text-2xl"></i><br>Loading active connections...</div>
+                </div>
+            </div>
+            <div id="tab-content-eventlog" class="p-4 sm:p-5 overflow-y-auto flex-1 hidden space-y-3">
+                 <div class="flex flex-wrap items-center gap-2">
+                     <select id="auditActionFilter" onchange="fetchAuditLogs()" class="rounded-lg px-2.5 py-1.5 text-xs outline-none" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;">
+                         <option value="all" class="bg-slate-900">All Actions</option>
+                         <option value="LOGIN" class="bg-slate-900">Login</option>
+                         <option value="LOGOUT" class="bg-slate-900">Logout</option>
+                         <option value="UPLOAD" class="bg-slate-900">Upload</option>
+                         <option value="DOWNLOAD" class="bg-slate-900">Download</option>
+                         <option value="CREATE_FOLDER" class="bg-slate-900">Create Folder</option>
+                         <option value="RENAME" class="bg-slate-900">Rename</option>
+                         <option value="MOVE" class="bg-slate-900">Move</option>
+                         <option value="DELETE" class="bg-slate-900">Delete</option>
+                         <option value="LINK" class="bg-slate-900">Links</option>
+                     </select>
+                     <input type="text" id="auditSearchInput" oninput="clearTimeout(window._auditSearchTimer); window._auditSearchTimer = setTimeout(() => fetchAuditLogs(), 250);" placeholder="Filter by IP, file, or details..." class="flex-1 min-w-[150px] rounded-lg px-3 py-1.5 text-xs outline-none" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;">
+                     <span id="auditTotalBadge" class="text-[11px] font-mono text-slate-400"></span>
+                     <button type="button" onclick="fetchAuditLogs()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                     <button type="button" onclick="clearAuditLogs()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition-colors" title="Clear logs"><i class="bi bi-trash"></i></button>
+                 </div>
+                 <div id="event-log-content">
+                    <div class="text-center py-10 text-xs" style="color:#7d8590;"><i class="bi bi-arrow-repeat animate-spin me-2 text-2xl"></i><br>Loading activity log...</div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+            <button type="button" class="modal-btn-cancel" onclick="closeModal('systemStatsModal')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Network Config Modal -->
+<div id="networkConfigModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+    <div class="modal-glass rounded-2xl w-full max-w-4xl flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+        <div class="modal-header flex justify-between items-center rounded-t-2xl">
+             <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-ethernet text-base" style="color:#f59e0b;"></i>Network Configuration</h5>
+             <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('networkConfigModal')"><i class="bi bi-x-lg text-sm"></i></button>
+        </div>
+        <div class="p-5 overflow-y-auto" id="network-config-content">
+            <div class="text-center py-10" style="color:#7d8590;"><i class="bi bi-arrow-repeat animate-spin me-2 text-2xl"></i><br>Loading network configuration...</div>
+        </div>
+        <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+             <button type="button" class="modal-btn-cancel" onclick="closeModal('networkConfigModal')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Share Link Modal -->
+<div id="shareLinkModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-md flex flex-col max-h-[92vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-share-fill text-base" style="color:#14b8a6;"></i>Share File Link</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('shareLinkModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-3.5">
+      <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-200">
+          <i class="bi bi-file-earmark-arrow-down text-teal-400 shrink-0 text-sm"></i>
+          <span id="shareTargetDisplay" class="font-medium truncate"></span>
+      </div>
+      <div>
+          <label class="modal-label" for="linkExpiryDate">Valid Until (Date & Time)</label>
+          <div class="modal-input-group">
+              <span class="group-icon" style="color:#14b8a6;"><i class="bi bi-clock-history text-sm"></i></span>
+              <input type="datetime-local" id="linkExpiryDate" style="color-scheme:dark;" title="Leave empty for unlimited access">
+              <button type="button" onclick="setShareExpiryPreset('share', 'unlimited')" class="px-3 text-xs font-bold hover:opacity-80 transition-opacity border-l shrink-0" style="color:#14b8a6;border-color:rgba(255,255,255,0.08);" title="Clear to make Unlimited">Unlimited</button>
+          </div>
+          <div id="shareExpiryPresets" class="flex flex-wrap items-center gap-1.5 mt-2">
+              <button type="button" data-preset="1h" onclick="setShareExpiryPreset('share', '1h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">1h</button>
+              <button type="button" data-preset="6h" onclick="setShareExpiryPreset('share', '6h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">6h</button>
+              <button type="button" data-preset="24h" onclick="setShareExpiryPreset('share', '24h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">24h</button>
+              <button type="button" data-preset="3d" onclick="setShareExpiryPreset('share', '3d')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">3d</button>
+              <button type="button" data-preset="7d" onclick="setShareExpiryPreset('share', '7d')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">7d</button>
+              <button type="button" data-preset="unlimited" onclick="setShareExpiryPreset('share', 'unlimited')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-teal-500/20 text-teal-300 border-teal-500/40 transition-colors">Unlimited</button>
+          </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+              <label class="modal-label" for="linkPasswordInput">Password (Optional)</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#a78bfa;"><i class="bi bi-lock-fill text-xs"></i></span>
+                  <input type="password" id="linkPasswordInput" placeholder="Min. 8 chars (optional)" minlength="8" autocomplete="new-password" class="text-xs">
+                  <button type="button" onclick="toggleLinkPasswordVis('linkPasswordInput', this)" class="px-2.5 border-l text-slate-400 hover:text-white transition-colors shrink-0" style="border-color:rgba(255,255,255,0.08);" title="Show/hide password">
+                      <i class="bi bi-eye text-xs"></i>
+                  </button>
+              </div>
+          </div>
+          <div>
+              <label class="modal-label" for="linkMaxDownloadsInput">Max Downloads</label>
+              <div class="modal-input-group">
+                  <span class="group-icon" style="color:#38bdf8;"><i class="bi bi-download text-xs"></i></span>
+                  <input type="number" id="linkMaxDownloadsInput" min="1" step="1" placeholder="Unlimited" class="text-xs">
+              </div>
+          </div>
+      </div>
+      <button type="button" id="generateShareLinkBtn" onclick="generateSharedLinkFromModal(false)" class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 transition-all hover:opacity-95" style="background:linear-gradient(135deg,#0d9488,#14b8a6);box-shadow:0 4px 14px rgba(20,184,166,0.28);">
+          <i class="bi bi-link-45deg text-base"></i><span>Generate Share Link</span>
+      </button>
+      <div id="shareLinkFeedbackBanner" class="hidden"></div>
+      <div id="shareLinkResultBox" class="hidden space-y-3 pt-1 border-t border-white/10">
+          <div class="space-y-1.5">
+              <label class="modal-label !mb-0" for="shareLinkInput">Generated Share URL</label>
+              <div class="modal-input-group">
+                  <input type="text" id="shareLinkInput" class="font-mono text-xs" style="color:#c9d1d9;" readonly>
+                  <button class="px-3 border-l flex-shrink-0 hover:opacity-80 transition-opacity" style="color:#38bdf8;border-color:rgba(255,255,255,0.08);" type="button" onclick="generateSharedLinkFromModal(true)" title="Generate new token">
+                    <i id="regenShareLinkIcon" class="bi bi-arrow-repeat text-sm"></i>
+                  </button>
+                  <button class="px-3.5 border-l flex-shrink-0 hover:opacity-80 transition-opacity" style="color:#14b8a6;border-color:rgba(255,255,255,0.08);" type="button" id="copyShareLinkBtn" title="Copy to clipboard">
+                    <i class="bi bi-clipboard-fill text-sm"></i>
+                  </button>
+              </div>
+          </div>
+          <div class="flex flex-col items-center justify-center">
+              <p class="text-[11px] font-semibold mb-1.5" style="color:#94a3b8;">Scan QR Code</p>
+              <div id="shareQRCode" class="rounded-xl p-2 items-center justify-center" style="width:152px;height:152px;display:none;background:#ffffff;border:1px solid rgba(255,255,255,0.15);"></div>
+          </div>
+      </div>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('shareLinkModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Share Upload Link Modal -->
+<div id="shareUploadLinkModal" class="fixed inset-0 bg-black/50 z-[1060] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-md flex flex-col max-h-[92vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200"><i class="bi bi-cloud-arrow-up-fill text-base" style="color:#10b981;"></i>Share Upload Link</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('shareUploadLinkModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body overflow-y-auto space-y-3.5">
+      <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-200">
+          <i class="bi bi-folder2-open text-emerald-400 shrink-0 text-sm"></i>
+          <span class="text-slate-400 shrink-0">Destination:</span>
+          <span id="shareUploadTargetDisplay" class="font-medium truncate"></span>
+      </div>
+      <div>
+          <label class="modal-label" for="uploadLinkExpiryDate">Valid Until (Date & Time)</label>
+          <div class="modal-input-group">
+              <span class="group-icon" style="color:#10b981;"><i class="bi bi-clock-history text-sm"></i></span>
+              <input type="datetime-local" id="uploadLinkExpiryDate" style="color-scheme:dark;" title="Leave empty for unlimited access">
+              <button type="button" onclick="setShareExpiryPreset('upload', 'unlimited')" class="px-3 text-xs font-bold hover:opacity-80 transition-opacity border-l shrink-0" style="color:#10b981;border-color:rgba(255,255,255,0.08);" title="Clear to make Unlimited">Unlimited</button>
+          </div>
+          <div id="uploadExpiryPresets" class="flex flex-wrap items-center gap-1.5 mt-2">
+              <button type="button" data-preset="1h" onclick="setShareExpiryPreset('upload', '1h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">1h</button>
+              <button type="button" data-preset="6h" onclick="setShareExpiryPreset('upload', '6h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">6h</button>
+              <button type="button" data-preset="24h" onclick="setShareExpiryPreset('upload', '24h')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">24h</button>
+              <button type="button" data-preset="3d" onclick="setShareExpiryPreset('upload', '3d')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">3d</button>
+              <button type="button" data-preset="7d" onclick="setShareExpiryPreset('upload', '7d')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 transition-colors">7d</button>
+              <button type="button" data-preset="unlimited" onclick="setShareExpiryPreset('upload', 'unlimited')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 transition-colors">Unlimited</button>
+          </div>
+      </div>
+      <div>
+          <label class="modal-label" for="uploadLinkPasswordInput">Password (Optional)</label>
+          <div class="modal-input-group">
+              <span class="group-icon" style="color:#a78bfa;"><i class="bi bi-lock-fill text-xs"></i></span>
+              <input type="password" id="uploadLinkPasswordInput" placeholder="Min. 8 chars (blank for open upload)" minlength="8" autocomplete="new-password" class="text-xs">
+              <button type="button" onclick="toggleLinkPasswordVis('uploadLinkPasswordInput', this)" class="px-2.5 border-l text-slate-400 hover:text-white transition-colors shrink-0" style="border-color:rgba(255,255,255,0.08);" title="Show/hide password">
+                  <i class="bi bi-eye text-xs"></i>
+              </button>
+          </div>
+      </div>
+      <button type="button" id="generateUploadLinkBtn" onclick="generateSharedUploadLinkFromModal(false)" class="w-full py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 transition-all hover:opacity-95" style="background:linear-gradient(135deg,#059669,#10b981);box-shadow:0 4px 14px rgba(16,185,129,0.28);">
+          <i class="bi bi-link-45deg text-base"></i><span>Generate Upload Link</span>
+      </button>
+      <div id="shareUploadLinkFeedbackBanner" class="hidden"></div>
+      <div id="shareUploadLinkResultBox" class="hidden space-y-3 pt-1 border-t border-white/10">
+          <div class="space-y-1.5">
+              <label class="modal-label !mb-0" for="shareUploadLinkInput">Generated Upload URL</label>
+              <div class="modal-input-group">
+                  <input type="text" id="shareUploadLinkInput" class="font-mono text-xs" style="color:#c9d1d9;" readonly>
+                  <button class="px-3 border-l flex-shrink-0 hover:opacity-80 transition-opacity" style="color:#38bdf8;border-color:rgba(255,255,255,0.08);" type="button" onclick="generateSharedUploadLinkFromModal(true)" title="Generate new link">
+                    <i id="regenUploadLinkIcon" class="bi bi-arrow-repeat text-sm"></i>
+                  </button>
+                  <button class="px-3.5 border-l flex-shrink-0 hover:opacity-80 transition-opacity" style="color:#10b981;border-color:rgba(255,255,255,0.08);" type="button" id="copyShareUploadLinkBtn" title="Copy to clipboard">
+                    <i class="bi bi-clipboard-fill text-sm"></i>
+                  </button>
+              </div>
+          </div>
+          <div class="flex flex-col items-center justify-center">
+              <p class="text-[11px] font-semibold mb-1.5" style="color:#94a3b8;">Scan QR Code</p>
+              <div id="shareUploadQRCode" class="rounded-xl p-2 items-center justify-center" style="width:152px;height:152px;display:none;background:#ffffff;border:1px solid rgba(255,255,255,0.15);"></div>
+          </div>
+      </div>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('shareUploadLinkModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Mode PIN Modal -->
+<div id="editModePinModal" class="fixed inset-0 bg-black/50 z-[2000] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-sm flex flex-col scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200 text-sm"><i class="bi bi-shield-lock-fill" style="color:#5865f2;"></i>Enter PIN</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeEditModePinModal()"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body space-y-3">
+      <p class="text-xs" style="color:#7d8590;">Please enter the Edit PIN to activate Edit Mode.</p>
+      <div class="modal-input-group">
+          <span class="group-icon"><i class="bi bi-key-fill text-sm"></i></span>
+          <input type="password" id="editModePinInput" class="text-center font-bold tracking-[0.4em]" placeholder="••••" required>
+      </div>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeEditModePinModal()">Cancel</button>
+      <button type="button" id="btnSubmitEditModePin" class="modal-btn-primary" style="background:linear-gradient(135deg,#5865f2,#818cf8);box-shadow:0 4px 15px rgba(88,101,242,0.3);">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Custom Confirm Modal -->
+<div id="customConfirmModal" class="fixed inset-0 bg-black/55 z-[2000] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-sm flex flex-col scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200 text-sm"><i class="bi bi-question-circle-fill" style="color:#eab308;"></i>Confirmation</h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('customConfirmModal')"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div class="modal-body space-y-3 overflow-hidden">
+      <p id="customConfirmMessage" class="text-sm font-medium break-words leading-relaxed" style="color:#c9d1d9;overflow-wrap:anywhere;word-break:break-word;"></p>
+    </div>
+    <div class="modal-footer flex justify-end gap-3 rounded-b-2xl">
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('customConfirmModal')">Cancel</button>
+      <button type="button" id="customConfirmYesBtn" class="modal-btn-primary" style="background:linear-gradient(135deg,#ef4444,#f87171);box-shadow:0 4px 15px rgba(239,68,68,0.3);" onclick="executeCustomConfirm()">Yes, Delete</button>
+    </div>
+  </div>
+</div>
+<script>
+    let customConfirmPendingForm = null;
+    let customConfirmPendingCallback = null;
+    function showCustomConfirm(message, formOrCallback, confirmLabel = 'Yes, Delete') {
+        customConfirmPendingForm = (typeof formOrCallback === 'function') ? null : formOrCallback;
+        customConfirmPendingCallback = (typeof formOrCallback === 'function') ? formOrCallback : null;
+        document.getElementById('customConfirmMessage').textContent = message;
+        const yesBtn = document.getElementById('customConfirmYesBtn');
+        if (yesBtn) yesBtn.textContent = confirmLabel;
+        openModal('customConfirmModal');
+    }
+    function executeCustomConfirm() {
+        const fn = customConfirmPendingCallback;
+        const form = customConfirmPendingForm;
+        customConfirmPendingCallback = null;
+        customConfirmPendingForm = null;
+        closeModal('customConfirmModal');
+        if (fn) { fn(); }
+        else if (form) { form.submit(); }
+    }
+</script>
+
+<!-- Global Recursive Search Modal -->
+<div id="globalSearchModal" class="fixed inset-0 bg-black/60 z-[1070] hidden justify-center items-start pt-14 sm:pt-20 backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-2xl flex flex-col max-h-[82vh] scale-95 transition-transform duration-300 transform">
+    <div class="p-3.5 border-b border-white/10 flex items-center gap-2.5">
+      <i class="bi bi-search text-sky-400 text-base pl-1"></i>
+      <input type="text" id="globalSearchInput" placeholder="Type at least 2 characters (or press Enter) to search all folders..." autocomplete="off" class="flex-1 bg-transparent border-0 outline-none text-sm text-slate-100 placeholder-slate-500">
+      <span id="globalSearchCount" class="text-[11px] font-mono text-slate-400 hidden sm:inline shrink-0"></span>
+      <button type="button" onclick="runGlobalSearch(document.getElementById('globalSearchInput').value, true)" class="text-slate-400 hover:text-sky-300 transition-colors px-1.5" title="Refresh search index" aria-label="Refresh index"><i class="bi bi-arrow-clockwise text-sm"></i></button>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors px-1.5" onclick="closeModal('globalSearchModal')" aria-label="Close"><i class="bi bi-x-lg text-sm"></i></button>
+    </div>
+    <div id="globalSearchResults" class="p-3 overflow-y-auto flex-1 space-y-1.5 min-h-[200px]">
+      <div class="text-center py-12 text-slate-400">
+        <i class="bi bi-folder2-open text-3xl text-slate-600 block mb-2"></i>
+        <p class="text-xs sm:text-sm text-slate-300 font-medium">Type at least 2 characters to search recursively</p>
+        <p class="text-[11px] text-slate-500 mt-1">Uses an in-memory fast index across all subfolders. Press <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 font-mono">Esc</kbd> to close.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+    window._globalSearchTimer = null;
+    window._globalSearchAbort = null;
+
+    window.openGlobalSearchModal = function(prefill) {
+        openModal('globalSearchModal');
+        const input = document.getElementById('globalSearchInput');
+        if (input) {
+            if (typeof prefill === 'string') input.value = prefill;
+            setTimeout(() => {
+                input.focus();
+                input.select();
+                if (input.value.trim().length >= 2) runGlobalSearch(input.value.trim(), false);
+            }, 80);
+        }
+    };
+
+    function _escSearchHtml(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function runGlobalSearch(query, forceRefresh = false) {
+        const container = document.getElementById('globalSearchResults');
+        const countEl = document.getElementById('globalSearchCount');
+        if (!container) return;
+        const q = String(query || '').trim();
+        if (window._globalSearchAbort) {
+            try { window._globalSearchAbort.abort(); } catch (_) {}
+            window._globalSearchAbort = null;
+        }
+        if (!q) {
+            if (countEl) countEl.textContent = '';
+            container.innerHTML = `
+                <div class="text-center py-12 text-slate-400">
+                    <i class="bi bi-folder2-open text-3xl text-slate-600 block mb-2"></i>
+                    <p class="text-xs sm:text-sm text-slate-300 font-medium">Type at least 2 characters to search recursively</p>
+                    <p class="text-[11px] text-slate-500 mt-1">Press Enter to search a 1-character keyword.</p>
+                </div>`;
+            return;
+        }
+        container.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs"><i class="bi bi-arrow-repeat animate-spin text-xl block mb-2"></i>' + (forceRefresh ? 'Refreshing index & searching...' : 'Searching...') + '</div>';
+        const controller = new AbortController();
+        window._globalSearchAbort = controller;
+        const qs = new URLSearchParams({ q: q });
+        if (forceRefresh) qs.set('refresh', '1');
+
+        fetch('/api/search?' + qs.toString(), { cache: 'no-store', credentials: 'same-origin', signal: controller.signal })
+            .then(async r => {
+                const raw = await r.text();
+                let data = null;
+                try { data = JSON.parse(raw); } catch (_) { data = null; }
+                if (!data) throw new Error(`HTTP ${r.status}`);
+                return data;
+            })
+            .then(data => {
+                if (!data.success) {
+                    container.innerHTML = `<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs text-center">${_escSearchHtml(data.message || 'Search error')}</div>`;
+                    return;
+                }
+                const items = data.results || [];
+                const msTag = (typeof data.elapsed_ms === 'number') ? ` (${data.elapsed_ms}ms)` : '';
+                if (countEl) {
+                    countEl.textContent = (data.truncated ? `${items.length}/${data.total_found}+` : `${items.length} match`) + msTag;
+                }
+                if (items.length === 0) {
+                    container.innerHTML = `
+                        <div class="text-center py-12 text-slate-400">
+                            <i class="bi bi-search text-3xl text-slate-600 block mb-2"></i>
+                            <p class="text-sm font-medium text-slate-300">No matches for "${_escSearchHtml(q)}"</p>
+                            <p class="text-xs text-slate-500 mt-1">Try a shorter filename or click Refresh if a file was just added externally.</p>
+                        </div>`;
+                    return;
+                }
+                const partialNotice = data.partial_index
+                    ? '<div class="px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[11px] mb-2">Index capped for speed (large storage). Narrow your search term if needed.</div>'
+                    : '';
+                container.innerHTML = partialNotice + items.map(item => {
+                    const encodedRel = item.rel_path.split('/').map(encodeURIComponent).join('/');
+                    const encodedParent = item.parent_path ? item.parent_path.split('/').map(encodeURIComponent).join('/') : '';
+                    const folderHref = '/' + (item.is_dir ? encodedRel : encodedParent);
+                    const locLabel = item.parent_path ? '/' + item.parent_path : '/';
+                    const iconHtml = item.is_dir
+                        ? '<i class="bi bi-folder-fill text-amber-400 text-base shrink-0"></i>'
+                        : '<i class="bi bi-file-earmark-text text-sky-400 text-base shrink-0"></i>';
+                    const dlBtn = item.is_dir
+                        ? ''
+                        : `<a href="/${encodedRel}" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition-colors no-underline shrink-0" title="Download file"><i class="bi bi-download"></i></a>`;
+                    return `
+                        <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/5 transition-colors">
+                            <a href="${folderHref}" class="flex items-center gap-2.5 min-w-0 flex-1 no-underline">
+                                ${iconHtml}
+                                <div class="min-w-0 flex-1">
+                                    <div class="text-xs sm:text-sm font-medium text-slate-100 truncate">${_escSearchHtml(item.name)}</div>
+                                    <div class="text-[11px] text-slate-400 font-mono truncate">${_escSearchHtml(locLabel)}</div>
+                                </div>
+                            </a>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/5 text-slate-300 border border-white/10 hidden sm:inline">${_escSearchHtml(item.file_type)}</span>
+                                <span class="text-[11px] font-mono text-slate-400 hidden sm:inline">${_escSearchHtml(item.size_formatted)}</span>
+                                ${dlBtn}
+                                <a href="${folderHref}" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10 transition-colors no-underline" title="${item.is_dir ? 'Open folder' : 'Open containing folder'}">
+                                    <i class="bi bi-folder2-open"></i>
+                                </a>
+                            </div>
+                        </div>`;
+                }).join('');
+            })
+            .catch(err => {
+                if (err && err.name === 'AbortError') return;
+                container.innerHTML = '<div class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs text-center">Failed to connect to search API.</div>';
+            });
+    }
+    window.runGlobalSearch = runGlobalSearch;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const gsInput = document.getElementById('globalSearchInput');
+        if (gsInput) {
+            gsInput.addEventListener('input', () => {
+                clearTimeout(window._globalSearchTimer);
+                const val = gsInput.value.trim();
+                if (!val) {
+                    runGlobalSearch('');
+                    return;
+                }
+                if (val.length < 2) {
+                    const container = document.getElementById('globalSearchResults');
+                    if (container) {
+                        container.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs">Type 1 more character, or press <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-slate-200 font-mono">Enter</kbd> to search.</div>';
+                    }
+                    return;
+                }
+                window._globalSearchTimer = setTimeout(() => runGlobalSearch(val, false), 300);
+            });
+            gsInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    clearTimeout(window._globalSearchTimer);
+                    runGlobalSearch(gsInput.value.trim(), false);
+                }
+            });
+        }
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                openGlobalSearchModal();
+            } else if (e.key === 'Escape') {
+                const gsModal = document.getElementById('globalSearchModal');
+                if (gsModal && !gsModal.classList.contains('hidden')) {
+                    closeModal('globalSearchModal');
+                }
+            }
+        });
+    });
+</script>
+
+<!-- Active Links Manager Modal -->
+<div id="activeLinksModal" class="fixed inset-0 bg-black/60 z-[1060] hidden justify-center items-center backdrop-blur-sm px-3 sm:px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-3xl flex flex-col max-h-[90vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200 text-sm sm:text-base">
+        <i class="bi bi-link-45deg text-lg" style="color:#14b8a6;"></i>
+        <span>Active Links Manager</span>
+      </h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('activeLinksModal')">
+        <i class="bi bi-x-lg text-sm"></i>
+      </button>
+    </div>
+
+    <!-- Filter Tabs & Bulk Actions -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 shrink-0" style="background:rgba(0,0,0,0.22);border-bottom:1px solid rgba(255,255,255,0.06);">
+      <div class="flex items-center gap-1.5">
+        <button type="button" id="linksTabAll" onclick="setLinksFilter('all')" class="px-3 py-1 rounded-lg text-xs font-semibold transition-colors bg-teal-500/20 text-teal-300 border border-teal-500/30">All (<span id="linksCountAll">0</span>)</button>
+        <button type="button" id="linksTabUpload" onclick="setLinksFilter('upload')" class="px-3 py-1 rounded-lg text-xs font-semibold transition-colors text-slate-400 hover:text-white border border-transparent">Upload (<span id="linksCountUpload">0</span>)</button>
+        <button type="button" id="linksTabShare" onclick="setLinksFilter('share')" class="px-3 py-1 rounded-lg text-xs font-semibold transition-colors text-slate-400 hover:text-white border border-transparent">Share (<span id="linksCountShare">0</span>)</button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        {% if is_admin %}
+        <button type="button" onclick="bulkLinksAction('clear_expired')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/25 transition-colors flex items-center gap-1" title="Remove expired and already-used links">
+          <i class="bi bi-broom"></i><span>Clear Expired</span>
+        </button>
+        <button type="button" onclick="bulkLinksAction('reset_all')" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/25 transition-colors flex items-center gap-1" title="Delete all links including Unlimited">
+          <i class="bi bi-trash3"></i><span>Reset All</span>
+        </button>
+        {% endif %}
+        <button type="button" onclick="fetchActiveLinks()" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors" title="Refresh">
+          <i class="bi bi-arrow-clockwise"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Links List Container -->
+    <div id="activeLinksContent" class="p-4 overflow-y-auto flex-1 space-y-3">
+      <div class="text-center py-10 text-slate-400 text-xs">
+        <i class="bi bi-arrow-repeat animate-spin text-2xl block mb-2"></i>
+        Loading links...
+      </div>
+    </div>
+
+    <div class="modal-footer flex justify-between items-center rounded-b-2xl">
+      <span id="activeLinksFeedback" class="text-xs text-teal-300 font-medium truncate pr-2"></span>
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('activeLinksModal')">Close</button>
+    </div>
+  </div>
+</div>
+<script>
+    let _activeLinksCache = { upload_links: [], share_links: [], active_count: 0 };
+    let _activeLinksFilter = 'all';
+
+    function _escapeLinkHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function updateLinksBadges(count) {
+        const sb = document.getElementById('sidebarActiveLinksBadge');
+        const mb = document.getElementById('mobileActiveLinksBadge');
+        [sb, mb].forEach(el => {
+            if (!el) return;
+            el.textContent = count;
+            if (count > 0) el.classList.remove('hidden');
+            else el.classList.add('hidden');
+        });
+    }
+
+    function showLinksFeedback(msg, isError = false) {
+        const el = document.getElementById('activeLinksFeedback');
+        if (!el) return;
+        el.textContent = msg;
+        el.className = isError ? 'text-xs text-rose-400 font-medium truncate pr-2' : 'text-xs text-teal-300 font-medium truncate pr-2';
+        clearTimeout(window._linksFeedbackTimer);
+        window._linksFeedbackTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+    }
+
+    window.setLinksFilter = function(filter) {
+        _activeLinksFilter = filter;
+        const tabMap = { all: 'linksTabAll', upload: 'linksTabUpload', share: 'linksTabShare' };
+        Object.keys(tabMap).forEach(k => {
+            const btn = document.getElementById(tabMap[k]);
+            if (!btn) return;
+            if (k === filter) {
+                btn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-colors bg-teal-500/20 text-teal-300 border border-teal-500/30';
+            } else {
+                btn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-colors text-slate-400 hover:text-white border border-transparent';
+            }
+        });
+        renderActiveLinksList();
+    };
+
+    window.fetchActiveLinks = function(badgeOnly = false) {
+        const container = document.getElementById('activeLinksContent');
+        if (!badgeOnly && container && !_activeLinksCache.loaded) {
+            container.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs"><i class="bi bi-arrow-repeat animate-spin text-2xl block mb-2"></i>Loading links...</div>';
+        }
+        fetch('/api/links?t=' + Date.now(), { cache: 'no-store' })
+            .then(r => r.json())
+            .then(data => {
+                if (!data.success) return;
+                _activeLinksCache = { ...data, loaded: true };
+                updateLinksBadges(data.active_count || 0);
+                if (!badgeOnly) renderActiveLinksList();
+            })
+            .catch(err => {
+                if (!badgeOnly && container) {
+                    container.innerHTML = '<div class="text-center py-8 text-rose-400 text-xs">Failed to load links.</div>';
+                }
+            });
+    };
+
+    function renderActiveLinksList() {
+        const container = document.getElementById('activeLinksContent');
+        if (!container) return;
+
+        const uList = _activeLinksCache.upload_links || [];
+        const sList = _activeLinksCache.share_links || [];
+
+        const cAll = document.getElementById('linksCountAll');
+        const cUp = document.getElementById('linksCountUpload');
+        const cSh = document.getElementById('linksCountShare');
+        if (cAll) cAll.textContent = uList.length + sList.length;
+        if (cUp) cUp.textContent = uList.length;
+        if (cSh) cSh.textContent = sList.length;
+
+        let combined = [];
+        if (_activeLinksFilter === 'all') combined = [...uList, ...sList];
+        else if (_activeLinksFilter === 'upload') combined = [...uList];
+        else combined = [...sList];
+
+        combined.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+
+        if (combined.length === 0) {
+            container.innerHTML = `
+                <div class="text-center py-12 text-slate-400">
+                    <i class="bi bi-link-45deg text-4xl text-slate-600 block mb-2"></i>
+                    <p class="text-sm font-medium text-slate-300">No links found</p>
+                    <p class="text-xs text-slate-500 mt-1">Create a Share Link or Upload Link from the dashboard or Telegram bot.</p>
+                </div>`;
+            return;
+        }
+
+        const origin = window.location.origin;
+        const statusMeta = {
+            active:   { cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', label: 'Active' },
+            disabled: { cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30',       label: 'Disabled' },
+            used:     { cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30',             label: 'Used' },
+            expired:  { cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',          label: 'Expired' }
+        };
+
+        container.innerHTML = combined.map(item => {
+            const fullUrl = origin + item.url;
+            const st = statusMeta[item.status] || statusMeta.active;
+            const kindBadge = item.kind === 'upload'
+                ? '<span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"><i class="bi bi-cloud-arrow-up mr-1"></i>Upload</span>'
+                : '<span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30"><i class="bi bi-cloud-arrow-down mr-1"></i>Share</span>';
+            const pwBadge = item.has_password
+                ? '<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30" title="Password protected"><i class="bi bi-lock-fill mr-0.5"></i>Locked</span>'
+                : '';
+            const dlBadge = (item.kind === 'share' && item.max_downloads)
+                ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30" title="Download limit"><i class="bi bi-download mr-0.5"></i>${item.download_count || 0}/${item.max_downloads}</span>`
+                : '';
+            const ownerBadge = item.created_by
+                ? `<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10"><i class="bi bi-person mr-0.5"></i>${_escapeLinkHtml(item.created_by)}</span>`
+                : '';
+            const expLabel = item.expiry ? _escapeLinkHtml(item.expiry) : 'Unlimited';
+            const dtInputVal = item.expiry ? String(item.expiry).replace(' ', 'T').slice(0, 16) : '';
+            const toggleLabel = item.disabled ? 'Enable' : 'Disable';
+            const toggleIcon = item.disabled ? 'bi-play-circle-fill' : 'bi-pause-circle-fill';
+            const toggleCls = item.disabled
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/30';
+            const inputId = `link-exp-dt-${item.kind}-${item.token}`;
+
+            return `
+            <div class="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                        ${kindBadge}
+                        <span class="text-xs sm:text-sm font-semibold text-slate-100 truncate" title="${_escapeLinkHtml(item.rel_path)}">${_escapeLinkHtml(item.rel_path)}</span>
+                        <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full border ${st.cls}">${st.label}</span>
+                        ${pwBadge}
+                        ${dlBadge}
+                        ${ownerBadge}
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="copyManagedLink('${_escapeLinkHtml(fullUrl)}', this)" class="px-2 py-1 rounded-lg text-[11px] font-medium bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10 transition-colors" title="Copy URL">
+                            <i class="bi bi-clipboard"></i>
+                        </button>
+                        <button type="button" onclick="toggleManagedLink('${item.kind}', '${item.token}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors flex items-center gap-1 ${toggleCls}">
+                            <i class="bi ${toggleIcon}"></i><span>${toggleLabel}</span>
+                        </button>
+                        <button type="button" onclick="deleteManagedLink('${item.kind}', '${item.token}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors" title="Delete permanently">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <span class="font-mono truncate max-w-full sm:max-w-[60%] text-slate-400">${_escapeLinkHtml(fullUrl)}</span>
+                    <span><i class="bi bi-clock-history mr-1 text-amber-400"></i>Expires: <strong class="text-slate-200">${expLabel}</strong></span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
+                    <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 mr-1">Extend:</span>
+                    <button type="button" onclick="extendManagedLink('${item.kind}', '${item.token}', '+1h')" class="px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-indigo-500/25 text-slate-300 hover:text-indigo-200 border border-white/10 transition-colors">+1h</button>
+                    <button type="button" onclick="extendManagedLink('${item.kind}', '${item.token}', '+24h')" class="px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-indigo-500/25 text-slate-300 hover:text-indigo-200 border border-white/10 transition-colors">+24h</button>
+                    <button type="button" onclick="extendManagedLink('${item.kind}', '${item.token}', '+7d')" class="px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-indigo-500/25 text-slate-300 hover:text-indigo-200 border border-white/10 transition-colors">+7d</button>
+                    <button type="button" onclick="extendManagedLink('${item.kind}', '${item.token}', 'unlimited')" class="px-2 py-0.5 rounded text-[11px] bg-white/5 hover:bg-teal-500/25 text-slate-300 hover:text-teal-200 border border-white/10 transition-colors">Unlimited</button>
+                    <div class="flex items-center gap-1 ml-auto">
+                        <input type="datetime-local" id="${inputId}" value="${dtInputVal}" style="color-scheme:dark;" class="px-2 py-0.5 rounded text-[11px] bg-black/30 border border-white/10 text-slate-200 focus:outline-none focus:border-teal-400">
+                        <button type="button" onclick="extendManagedLinkCustom('${item.kind}', '${item.token}', '${inputId}')" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-teal-500/20 hover:bg-teal-500/35 text-teal-200 border border-teal-500/30 transition-colors">Set</button>
+                    </div>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    window.copyManagedLink = function(url, btn) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(() => {
+                const orig = btn.innerHTML;
+                btn.innerHTML = '<i class="bi bi-check2 text-emerald-400"></i>';
+                setTimeout(() => { btn.innerHTML = orig; }, 1500);
+                showLinksFeedback('Link copied to clipboard.');
+            });
+        }
+    };
+
+    window.toggleManagedLink = function(kind, token) {
+        fetch('/api/links/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind, token })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showLinksFeedback(data.message);
+                fetchActiveLinks();
+            } else {
+                showLinksFeedback(data.message || 'Failed to update link.', true);
+            }
+        });
+    };
+
+    window.extendManagedLink = function(kind, token, action) {
+        fetch('/api/links/extend', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind, token, action })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showLinksFeedback(data.expiry ? `Updated expiry: ${data.expiry}` : 'Updated expiry: Unlimited');
+                fetchActiveLinks();
+            } else {
+                showLinksFeedback(data.message || 'Failed to extend expiry.', true);
+            }
+        });
+    };
+
+    window.extendManagedLinkCustom = function(kind, token, inputId) {
+        const inp = document.getElementById(inputId);
+        const val = inp ? inp.value : '';
+        fetch('/api/links/extend', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind, token, action: 'custom', expiry: val })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showLinksFeedback(data.expiry ? `Updated expiry: ${data.expiry}` : 'Updated expiry: Unlimited');
+                fetchActiveLinks();
+            } else {
+                showLinksFeedback(data.message || 'Invalid date/time.', true);
+            }
+        });
+    };
+
+    window.deleteManagedLink = function(kind, token) {
+        fetch('/api/links/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind, token })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showLinksFeedback('Link deleted.');
+                fetchActiveLinks();
+            } else {
+                showLinksFeedback(data.message || 'Failed to delete link.', true);
+            }
+        });
+    };
+
+    window.bulkLinksAction = function(action) {
+        const runAction = () => {
+            fetch('/api/links/bulk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    showLinksFeedback(data.message);
+                    fetchActiveLinks();
+                } else {
+                    showLinksFeedback(data.message || 'Bulk action failed.', true);
+                }
+            });
+        };
+        if (action === 'reset_all') {
+            showCustomConfirm('Disable and delete ALL active links (including Unlimited)?', runAction, 'Yes, Reset All');
+            return;
+        }
+        runAction();
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        fetchActiveLinks(true);
+        if (typeof fetchTrashItems === 'function') fetchTrashItems(true);
+    });
+</script>
+
+<!-- Recycle Bin Modal -->
+<div id="recycleBinModal" class="fixed inset-0 bg-black/60 z-[1060] hidden justify-center items-center backdrop-blur-sm px-3 sm:px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-3xl flex flex-col max-h-[88vh] scale-95 transition-transform duration-300 transform">
+    <div class="modal-header flex justify-between items-center rounded-t-2xl">
+      <h5 class="font-semibold flex items-center gap-2 text-slate-200 text-sm sm:text-base">
+        <i class="bi bi-trash3-fill text-base" style="color:#f43f5e;"></i>
+        <span>Recycle Bin</span>
+        <span class="text-[11px] font-normal text-slate-400">(Auto-purged after 30 days)</span>
+      </h5>
+      <button type="button" class="text-slate-400 hover:text-white transition-colors" onclick="closeModal('recycleBinModal')">
+        <i class="bi bi-x-lg text-sm"></i>
+      </button>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 shrink-0" style="background:rgba(0,0,0,0.22);border-bottom:1px solid rgba(255,255,255,0.06);">
+      <span id="trashSummaryText" class="text-xs text-slate-400">0 item(s) in Recycle Bin</span>
+      <div class="flex items-center gap-1.5">
+        {% if is_admin %}
+        <button type="button" onclick="emptyTrashBin()" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/25 transition-colors flex items-center gap-1">
+          <i class="bi bi-trash3"></i><span>Empty Bin</span>
+        </button>
+        {% endif %}
+        <button type="button" onclick="fetchTrashItems(false)" class="px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 transition-colors" title="Refresh">
+          <i class="bi bi-arrow-clockwise"></i>
+        </button>
+      </div>
+    </div>
+
+    <div id="recycleBinContent" class="p-4 overflow-y-auto flex-1 space-y-2.5">
+      <div class="text-center py-10 text-slate-400 text-xs">
+        <i class="bi bi-arrow-repeat animate-spin text-2xl block mb-2"></i>
+        Loading Recycle Bin...
+      </div>
+    </div>
+
+    <div class="modal-footer flex justify-between items-center rounded-b-2xl">
+      <span id="trashFeedback" class="text-xs text-emerald-300 font-medium truncate pr-2"></span>
+      <button type="button" class="modal-btn-cancel" onclick="closeModal('recycleBinModal')">Close</button>
+    </div>
+  </div>
+</div>
+<script>
+    const _nasIsAdminUser = {{ 'true' if is_admin else 'false' }};
+
+    function updateTrashBadges(count) {
+        const sb = document.getElementById('sidebarTrashBadge');
+        const mb = document.getElementById('mobileTrashBadge');
+        [sb, mb].forEach(el => {
+            if (!el) return;
+            el.textContent = count;
+            if (count > 0) el.classList.remove('hidden');
+            else el.classList.add('hidden');
+        });
+    }
+
+    function showTrashFeedback(msg, isError = false) {
+        const el = document.getElementById('trashFeedback');
+        if (!el) return;
+        el.textContent = msg;
+        el.className = isError ? 'text-xs text-rose-400 font-medium truncate pr-2' : 'text-xs text-emerald-300 font-medium truncate pr-2';
+        clearTimeout(window._trashFeedbackTimer);
+        window._trashFeedbackTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+    }
+
+    window.fetchTrashItems = function(badgeOnly = false) {
+        const container = document.getElementById('recycleBinContent');
+        const summary = document.getElementById('trashSummaryText');
+        if (!badgeOnly && container) {
+            container.innerHTML = '<div class="text-center py-10 text-slate-400 text-xs"><i class="bi bi-arrow-repeat animate-spin text-2xl block mb-2"></i>Loading Recycle Bin...</div>';
+        }
+        fetch('/api/trash?t=' + Date.now(), { cache: 'no-store' })
+            .then(r => r.json())
+            .then(data => {
+                if (!data.success) return;
+                const items = data.items || [];
+                updateTrashBadges(items.length);
+                if (summary) summary.textContent = `${items.length} item(s) in Recycle Bin`;
+                if (badgeOnly || !container) return;
+
+                if (items.length === 0) {
+                    container.innerHTML = `
+                        <div class="text-center py-12 text-slate-400">
+                            <i class="bi bi-trash3 text-4xl text-slate-600 block mb-2"></i>
+                            <p class="text-sm font-medium text-slate-300">Recycle Bin is empty</p>
+                            <p class="text-xs text-slate-500 mt-1">Deleted files and folders appear here so you can restore them anytime.</p>
+                        </div>`;
+                    return;
+                }
+
+                container.innerHTML = items.map(item => {
+                    const icon = item.is_dir
+                        ? '<i class="bi bi-folder-fill text-amber-400"></i>'
+                        : '<i class="bi bi-file-earmark-text-fill text-sky-400"></i>';
+                    const permBtn = _nasIsAdminUser
+                        ? `<button type="button" onclick="deleteTrashItem('${_escapeLinkHtml(item.id)}')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-colors" title="Delete permanently"><i class="bi bi-x-lg"></i></button>`
+                        : '';
+                    return `
+                    <div class="p-3 rounded-xl bg-white/[0.03] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                                ${icon}
+                                <span class="text-xs sm:text-sm font-semibold text-slate-100 truncate">${_escapeLinkHtml(item.name)}</span>
+                                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10">${_escapeLinkHtml(item.size_label || '-')}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400 mt-1">
+                                <span class="font-mono truncate max-w-full">/${_escapeLinkHtml(item.orig_rel_path || '')}</span>
+                                <span><i class="bi bi-person mr-0.5"></i>${_escapeLinkHtml(item.deleted_by || 'admin')}</span>
+                                <span><i class="bi bi-clock mr-0.5"></i>${_escapeLinkHtml(item.deleted_at || '')}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="restoreTrashItem('${_escapeLinkHtml(item.id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition-colors flex items-center gap-1">
+                                <i class="bi bi-arrow-counterclockwise"></i><span>Restore</span>
+                            </button>
+                            ${permBtn}
+                        </div>
+                    </div>`;
+                }).join('');
+            })
+            .catch(() => {
+                if (!badgeOnly && container) {
+                    container.innerHTML = '<div class="text-center py-8 text-rose-400 text-xs">Failed to load Recycle Bin.</div>';
+                }
+            });
+    };
+
+    window.restoreTrashItem = function(itemId) {
+        fetch('/api/trash/restore', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: itemId })
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showTrashFeedback(data.message || 'Item restored.');
+                fetchTrashItems(false);
+                setTimeout(() => window.location.reload(), 700);
+            } else {
+                showTrashFeedback(data.message || 'Failed to restore item.', true);
+            }
+        });
+    };
+
+    window.deleteTrashItem = function(itemId) {
+        showCustomConfirm('Delete this item permanently from Recycle Bin?', () => {
+            fetch('/api/trash/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: itemId })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    showTrashFeedback(data.message || 'Deleted permanently.');
+                    fetchTrashItems(false);
+                } else {
+                    showTrashFeedback(data.message || 'Failed to delete item.', true);
+                }
+            });
+        }, 'Delete Permanently');
+    };
+
+    window.emptyTrashBin = function() {
+        showCustomConfirm('Empty the entire Recycle Bin permanently?', () => {
+            fetch('/api/trash/empty', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    showTrashFeedback(data.message || 'Recycle Bin emptied.');
+                    fetchTrashItems(false);
+                } else {
+                    showTrashFeedback(data.message || 'Failed to empty Recycle Bin.', true);
+                }
+            });
+        }, 'Yes, Empty Bin');
+    };
+</script>
+
+<!-- Upload Success Modal -->
+<div id="uploadSuccessModal" class="fixed inset-0 bg-black/60 z-[2000] hidden justify-center items-center backdrop-blur-sm px-4 opacity-0 transition-opacity duration-300">
+  <div class="modal-glass rounded-2xl w-full max-w-sm flex flex-col p-6 items-center text-center scale-95 transition-transform duration-300 transform shadow-2xl border border-white/10 overflow-hidden">
+    <div class="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-2xl mb-3.5 border border-emerald-500/30 shadow-lg shadow-emerald-500/10">
+      <i class="bi bi-check-circle-fill"></i>
+    </div>
+    <h4 class="text-base sm:text-lg font-bold text-slate-100 mb-1">Upload Successful!</h4>
+    <p id="uploadSuccessMessage" class="text-xs sm:text-sm text-slate-300 mb-5 leading-relaxed w-full" style="overflow-wrap:anywhere;word-break:break-word;">All files have been uploaded to the server successfully.</p>
+    <button type="button" id="btnUploadSuccessDone" class="modal-btn-darkglass w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer" onclick="closeUploadSuccessModal();">
+      <i class="bi bi-check2 text-base text-slate-300 transition-colors"></i>
+      <span>Done</span>
+    </button>
+  </div>
+</div>
+<script>
+    window.closeUploadSuccessModal = function() {
+        if (window.uploadSuccessReloadTimer) clearTimeout(window.uploadSuccessReloadTimer);
+        closeModal('uploadSuccessModal');
+        window.location.reload();
+    };
+    window.showUploadSuccessPopup = function(count) {
+        const msgEl = document.getElementById('uploadSuccessMessage');
+        if (msgEl) {
+            if (count > 1) {
+                msgEl.textContent = `All ${count} files have been uploaded to the server successfully.`;
+            } else {
+                msgEl.textContent = 'File has been uploaded to the server successfully.';
+            }
+        }
+        openModal('uploadSuccessModal');
+        const doneBtn = document.getElementById('btnUploadSuccessDone');
+        if (doneBtn) {
+            setTimeout(() => doneBtn.focus(), 50);
+        }
+        if (window.uploadSuccessReloadTimer) clearTimeout(window.uploadSuccessReloadTimer);
+        window.uploadSuccessReloadTimer = setTimeout(() => {
+            window.location.reload();
+        }, 5000);
+    };
+    document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Escape') return;
+        const confirmM = document.getElementById('customConfirmModal');
+        if (confirmM && !confirmM.classList.contains('hidden')) {
+            closeModal('customConfirmModal');
+            return;
+        }
+        const upSuccess = document.getElementById('uploadSuccessModal');
+        if (upSuccess && !upSuccess.classList.contains('hidden')) {
+            closeUploadSuccessModal();
+            return;
+        }
+        const lb = document.getElementById('lightboxOverlay');
+        if (lb && !lb.classList.contains('hidden')) {
+            return; // Handled by lightbox Escape listener
+        }
+        const openModals = Array.from(document.querySelectorAll('div[id$="Modal"]:not(.hidden)'));
+        if (openModals.length > 0) {
+            const topModal = openModals[openModals.length - 1];
+            closeModal(topModal.id);
+        }
+    });
+</script>

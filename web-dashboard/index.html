@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NoraNAS | Built in Rust — Self-Hosted NAS &amp; Samba Manager</title>
+  <meta name="description" content="NoraNAS dibangun dengan Rust sebagai single native binary: NAS &amp; Samba manager ringan untuk Ubuntu/Debian dengan multi-disk SSD/HDD, ACL departemen, link publik, dan alert Telegram.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://gianora.github.io/noranas/">
+  <meta name="theme-color" content="#0c1018">
+  <meta property="og:title" content="NoraNAS | Built in Rust — Self-Hosted NAS &amp; Samba Manager">
+  <meta property="og:description" content="NoraNAS — built in Rust. Single native binary, self-hosted NAS &amp; Samba manager with multi-disk SSD/HDD, department ACLs, public links, and Telegram alerts.">
+  <meta property="og:url" content="https://gianora.github.io/noranas/">
+  <meta property="og:image" content="https://gianora.github.io/noranas/assets/01-portal.jpg">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/x-icon" href="assets/favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+  </noscript>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Langsung ke konten utama</a>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="#top" aria-label="NoraNAS beranda">
+          <span class="brand-mark" aria-hidden="true">
+            <img src="assets/favicon.svg" alt="" width="22" height="22">
+          </span>
+          <span class="brand-name">NoraNAS</span>
+        </a>
+        <a class="version-link" href="https://github.com/gianora/noranas/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer">v4.0.0</a>
+      </div>
+
+      <nav class="primary-nav" aria-label="Navigasi utama">
+        <a href="#screens" data-i18n="nav_screens">Tampilan</a>
+        <a href="#capabilities" data-i18n="nav_capabilities">Fitur Utama</a>
+        <a href="#install" data-i18n="nav_install">Install</a>
+        <a href="#connect" data-i18n="nav_connect">Koneksi</a>
+        <a href="https://github.com/gianora/noranas" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="lang-toggle" id="langToggle" aria-label="Switch language to English">
+          <span id="langLabel">EN</span>
+        </button>
+        <button type="button" class="theme-toggle" id="themeToggle" aria-pressed="false" aria-label="Ganti ke tema terang">
+          <span class="theme-indicator" aria-hidden="true"></span>
+          <span id="themeLabel">Light</span>
+        </button>
+        <button type="button" class="menu-toggle" id="menuToggle" aria-expanded="false" aria-controls="mobileDrawer">
+          <span id="menuToggleLabel">Menu</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobileDrawer" hidden>
+      <nav class="mobile-nav container" aria-label="Navigasi mobile">
+        <a href="#screens" data-i18n="mnav_screens">Tampilan aplikasi</a>
+        <a href="#capabilities" data-i18n="mnav_capabilities">Fitur utama</a>
+        <a href="#install" data-i18n="mnav_install">Perintah Install</a>
+        <a href="#connect" data-i18n="mnav_connect">Koneksi Windows, macOS &amp; iOS</a>
+        <a href="https://github.com/gianora/noranas" target="_blank" rel="noopener noreferrer" data-i18n="mnav_github">Repository GitHub</a>
+        <a href="https://github.com/gianora/noranas/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer">Release v4.0.0</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero-section">
+      <div class="container">
+        <div class="hero-top">
+          <div class="hero-copy">
+            <p class="mono-index" style="margin-bottom: 10px;" data-i18n="hero_kicker">NoraNAS · BUILT IN RUST · SINGLE NATIVE BINARY</p>
+            <h1 data-i18n="hero_title">NAS &amp; Samba Manager self-hosted yang dibangun dengan Rust.</h1>
+            <p class="hero-lead" data-i18n="hero_lead">
+              NoraNAS adalah single binary Rust native untuk Ubuntu, Debian, dan Windows. Kelola Samba share, ACL per departemen, penyimpanan multi-disk SSD/HDD, dan notifikasi Telegram - cepat, hemat memori, dan siap pakai.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#install" data-i18n="cta_install">Install di Ubuntu</a>
+              <a class="btn btn-secondary" href="https://github.com/gianora/noranas/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer" data-i18n="cta_download">Download v4.0.0</a>
+            </div>
+          </div>
+
+          <aside class="spec-sheet" aria-label="Spesifikasi sistem terukur">
+            <div class="spec-sheet-head">
+              <span class="mono-index">SPEC / v4.0.0</span>
+              <span class="status-note" data-i18n="spec_license">Lisensi MIT</span>
+            </div>
+            <dl class="spec-list">
+              <div class="spec-row">
+                <dt data-i18n="spec_mem_k">Memori idle</dt>
+                <dd data-i18n="spec_mem_v">Binary native, memori rendah</dd>
+              </div>
+              <div class="spec-row">
+                <dt data-i18n="spec_rt_k">Runtime</dt>
+                <dd data-i18n="spec_rt_v">Built in Rust - native binary, embedded SQLite, single app</dd>
+              </div>
+              <div class="spec-row">
+                <dt data-i18n="spec_os_k">Server host</dt>
+                <dd>Ubuntu / Debian Linux</dd>
+              </div>
+              <div class="spec-row">
+                <dt data-i18n="spec_client_k">Akses klien</dt>
+                <dd data-i18n="spec_client_v">Web, Windows, macOS &amp; iOS (SMB)</dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
+
+        <figure class="hero-stage">
+          <div class="stage-frame">
+            <img
+              src="assets/01-portal.jpg"
+              alt="Home Portal NoraNAS menampilkan modul File Station, Samba Share Manager, User Management, Settings serta enam kartu telemetri CPU, RAM, storage, network, services, dan firewall"
+              width="1917"
+              height="872"
+              fetchpriority="high"
+              decoding="async"
+              data-lightbox-src="assets/01-portal.jpg"
+            >
+            <div class="img-fallback" hidden>
+              <p data-i18n="img_fallback">Gambar preview tidak tersedia. Buka repository GitHub untuk melihat screenshot.</p>
+            </div>
+          </div>
+          <figcaption class="stage-bar">
+            <div class="stage-meta">
+              <span class="mono-index">00 / PORTAL</span>
+              <span data-i18n="hero_caption">Home Portal dengan refresh telemetri tiap 3 detik, grafik sparkline, serta popup detail CPU, jaringan, dan disk.</span>
+            </div>
+            <button type="button" class="btn-inline" data-open-lightbox="0" data-i18n="btn_fullscreen">Lihat layar penuh</button>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section-band" id="screens" aria-labelledby="screens-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="mono-index" data-i18n="idx_screens">01 / TAMPILAN</span>
+          <h2 id="screens-heading" data-i18n="screens_title">Empat modul utama dalam satu portal browser.</h2>
+          <p class="section-sub" data-i18n="screens_sub">
+            Klik tiap modul di bawah untuk melihat tampilan asli pengelolaan Samba share, matriks akses departemen, penyimpanan dua disk, dan Web File Station.
+          </p>
+        </div>
+
+        <div class="screen-explorer">
+          <div class="screen-tabs" role="tablist" aria-label="Layar antarmuka NoraNAS">
+            <button
+              type="button"
+              class="screen-tab is-active"
+              role="tab"
+              id="tab-samba"
+              aria-selected="true"
+              aria-controls="screenStagePanel"
+              data-screen-index="1"
+            >
+              <span class="tab-code">01</span>
+              <span class="tab-body">
+                <span class="tab-title">Samba Share Manager</span>
+                <span class="tab-desc" data-i18n="tab_samba_desc">Sinkronisasi share ke /etc/samba/smb.conf, pantau klien SMB aktif, dan copy alamat jaringan Windows atau macOS.</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="screen-tab"
+              role="tab"
+              id="tab-acl"
+              aria-selected="false"
+              aria-controls="screenStagePanel"
+              tabindex="-1"
+              data-screen-index="2"
+            >
+              <span class="tab-code">02</span>
+              <span class="tab-body">
+                <span class="tab-title" data-i18n="tab_acl_title">Users, Departemen &amp; ACL Matrix</span>
+                <span class="tab-desc" data-i18n="tab_acl_desc">Atur izin Read Only, Read / Write, atau No Access per departemen yang otomatis diterapkan ke Web dan Samba.</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="screen-tab"
+              role="tab"
+              id="tab-storage"
+              aria-selected="false"
+              aria-controls="screenStagePanel"
+              tabindex="-1"
+              data-screen-index="3"
+            >
+              <span class="tab-code">03</span>
+              <span class="tab-body">
+                <span class="tab-title" data-i18n="tab_storage_title">Multi-Disk Storage &amp; Kuota</span>
+                <span class="tab-desc" data-i18n="tab_storage_desc">Pantau SSD utama dan HDD tambahan berdampingan, pasang kuota kapasitas per share, dan pindah folder antar disk.</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="screen-tab"
+              role="tab"
+              id="tab-files"
+              aria-selected="false"
+              aria-controls="screenStagePanel"
+              tabindex="-1"
+              data-screen-index="4"
+            >
+              <span class="tab-code">04</span>
+              <span class="tab-body">
+                <span class="tab-title">Web File Station</span>
+                <span class="tab-desc" data-i18n="tab_files_desc">Tampilan grid dan list, drag-drop folder, kompresi ZIP, pratinjau media, serta buat link download atau upload tamu.</span>
+              </span>
+            </button>
+          </div>
+
+          <div
+            class="screen-stage"
+            id="screenStagePanel"
+            role="tabpanel"
+            aria-labelledby="tab-samba"
+          >
+            <div class="stage-frame stage-frame-ratio">
+              <img
+                id="activeScreenImg"
+                src="assets/03-samba.jpg"
+                alt="Samba Share Manager NoraNAS menampilkan status service smbd, daftar share aktif, akun tersinkronisasi, dan path jaringan Windows serta macOS"
+                width="1901"
+                height="867"
+                loading="lazy"
+                decoding="async"
+              >
+              <div class="img-fallback" id="stageFallback" hidden>
+                <p data-i18n="stage_fallback">Gagal memuat preview screenshot ini.</p>
+              </div>
+            </div>
+            <div class="stage-bar">
+              <div class="stage-meta">
+                <strong id="activeScreenTitle">Samba Share Manager</strong>
+                <span id="activeScreenCaption">Menulis hanya pada blok terkelola di smb.conf, memvalidasi lewat testparm, membuat backup bertimestamp, dan me-reload smbd otomatis tanpa menimpa konfigurasi lain.</span>
+              </div>
+              <button type="button" class="btn-inline" id="zoomActiveScreen" data-i18n="btn_zoom">Perbesar gambar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-band" id="capabilities" aria-labelledby="capabilities-heading">
+      <div class="container ledger-layout">
+        <div class="ledger-intro">
+          <span class="mono-index" data-i18n="idx_cap">02 / FITUR UTAMA</span>
+          <h2 id="capabilities-heading" data-i18n="cap_title">Dirancang untuk hardware hemat daya.</h2>
+          <p data-i18n="cap_lead">
+            NoraNAS dibangun dengan Rust sebagai single native binary dengan SQLite tertanam. Setiap fitur di v4.0.0 fokus pada pengelolaan file, izin tim, multi-disk, dan keamanan server rumahan maupun kantor kecil.
+          </p>
+        </div>
+
+        <ol class="ledger-list">
+          <li class="ledger-item">
+            <span class="ledger-num">01</span>
+            <div class="ledger-content">
+              <h3 data-i18n="cap1_t">Auto-sync Samba dengan validasi aman</h3>
+              <p data-i18n="cap1_d">
+                NoraNAS hanya mengelola blok khusus di <code>/etc/samba/smb.conf</code>, menjalankan validasi <code>testparm -s</code> sebelum menyimpan, membuat backup otomatis, lalu me-reload <code>smbd</code> agar perubahan izin langsung aktif.
+              </p>
+            </div>
+          </li>
+
+          <li class="ledger-item">
+            <span class="ledger-num">02</span>
+            <div class="ledger-content">
+              <h3 data-i18n="cap2_t">ACL per departemen &amp; isolasi akun admin</h3>
+              <p data-i18n="cap2_d">
+                Pengguna di dalam departemen otomatis mengikuti aturan folder yang sama di Web File Station maupun Samba. Akun yang dinonaktifkan langsung terputus sesinya, sementara akun utama <code>admin</code> terisolasi dari sesama admin lain.
+              </p>
+            </div>
+          </li>
+
+          <li class="ledger-item">
+            <span class="ledger-num">03</span>
+            <div class="ledger-content">
+              <h3 data-i18n="cap3_t">Multi-disk SSD + HDD, kuota &amp; migrasi folder</h3>
+              <p data-i18n="cap3_d">
+                Tempatkan share baru di <code>NAS Root (/)</code> atau HDD tambahan seperti <code>/mnt/hdd</code> lewat bind mount aman dan entri fstab permanen. Folder yang sudah ada ditolak, dan perubahan di-rollback otomatis bila gagal.
+              </p>
+            </div>
+          </li>
+
+          <li class="ledger-item">
+            <span class="ledger-num">04</span>
+            <div class="ledger-content">
+              <h3 data-i18n="cap4_t">Link download publik, upload tamu &amp; Recycle Bin</h3>
+              <p data-i18n="cap4_d">
+                Bagikan file atau buka folder upload untuk tamu tanpa akun dengan masa berlaku, password opsional, batas jumlah download, dan QR Code instan. File terhapus masuk ke Recycle Bin 30 hari agar aman dari salah hapus.
+              </p>
+            </div>
+          </li>
+
+          <li class="ledger-item">
+            <span class="ledger-num">05</span>
+            <div class="ledger-content">
+              <h3 data-i18n="cap5_t">Bot Telegram, 2FA OTP &amp; peringatan hardware</h3>
+              <p data-i18n="cap5_d">
+                Terima notifikasi login dengan label jaringan (Local LAN, Tailscale, atau publik), buat link share langsung dari Telegram, serta dapatkan peringatan otomatis saat listrik/charger putus, baterai di bawah 20%, suhu CPU 80 C ke atas, atau disk terpakai 85% ke atas.
+              </p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section-band" id="install" aria-labelledby="install-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="mono-index" data-i18n="idx_install">03 / INSTALL</span>
+          <h2 id="install-heading" data-i18n="install_title">Install dalam satu perintah atau download paket v4.0.0.</h2>
+          <p class="section-sub" data-i18n="install_sub">
+            Pilih sistem operasi server Anda di bawah. Di Ubuntu dan Debian, installer otomatis menyiapkan binary siap pakai, integrasi Samba, aturan UFW, dan service systemd.
+          </p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-panel">
+            <div class="os-tabs" role="tablist" aria-label="Sistem operasi instalasi">
+              <button type="button" class="os-tab is-active" role="tab" id="os-tab-linux" aria-selected="true" aria-controls="os-panel-linux" data-os="linux">Ubuntu / Debian</button>
+              <button type="button" class="os-tab" role="tab" id="os-tab-manual" aria-selected="false" aria-controls="os-panel-manual" tabindex="-1" data-os="manual">From Source</button>
+            </div>
+
+            <div class="os-panel" id="os-panel-linux" role="tabpanel" aria-labelledby="os-tab-linux">
+              <p class="panel-note" data-i18n="os_linux_note">Memasang NoraNAS ke <code>/opt/noranas</code> dan menjalankan service systemd <code>noranas</code> di port <code>5000</code>.</p>
+              <div class="command-box">
+                <pre><code id="cmd-linux">curl -fsSL https://raw.githubusercontent.com/gianora/noranas/main/install.sh | bash</code></pre>
+                <button type="button" class="btn-copy" data-copy-target="cmd-linux" data-i18n="btn_copy_cmd">Copy perintah</button>
+              </div>
+              <p class="panel-footnote" data-i18n="os_linux_foot">
+                Ingin uninstall bersih nanti? Jalankan <code>bash /opt/noranas/install.sh --uninstall</code> (file NAS Anda tidak ikut terhapus).
+              </p>
+            </div>
+
+            <div class="os-panel" id="os-panel-manual" role="tabpanel" aria-labelledby="os-tab-manual" hidden>
+              <p class="panel-note" data-i18n="os_manual_note">Clone dari GitHub, build binary Rust dari source, lalu jalankan langsung (butuh Rust toolchain).</p>
+              <div class="command-box">
+                <pre><code id="cmd-manual">git clone https://github.com/gianora/noranas.git
+cd noranas
+cargo build --release --locked
+./target/release/NoraNAS --no-tray --skip-setup</code></pre>
+                <button type="button" class="btn-copy" data-copy-target="cmd-manual" data-i18n="btn_copy_cmd">Copy perintah</button>
+              </div>
+              <p class="panel-footnote" data-i18n="os_manual_foot">
+                Buka <code>http://localhost:5000</code> lalu login memakai akun admin yang dibuat saat inisialisasi database.
+              </p>
+            </div>
+
+            <p class="sr-only" id="copyStatus" aria-live="polite"></p>
+          </div>
+
+          <aside class="release-card" aria-label="Download paket rilis v4.0.0">
+            <div class="release-head">
+              <span class="mono-index">RELEASE v4.0.0</span>
+              <span class="release-date">Dec 2026</span>
+            </div>
+            <h3 data-i18n="rel_title">Download paket rilis</h3>
+            <p class="release-desc" data-i18n="rel_desc">
+              Paket siap pakai Linux dan Windows lengkap dengan checksum SHA-256 yang diterbitkan otomatis lewat GitHub Releases.
+            </p>
+            <ul class="release-links">
+              <li>
+                <a href="https://github.com/gianora/noranas/releases/download/v4.0.0/noranas-linux-x64.tar.gz" target="_blank" rel="noopener noreferrer">
+                  <span>noranas-linux-x64.tar.gz</span>
+                  <span class="mono-tag">Linux x64 &middot; ~9.5 MB</span>
+                </a>
+              </li>
+              <li>
+                <a href="https://github.com/gianora/noranas/releases/download/v4.0.0/NoraNAS.exe" target="_blank" rel="noopener noreferrer">
+                  <span>NoraNAS.exe</span>
+                  <span class="mono-tag">Windows x64</span>
+                </a>
+              </li>
+              <li>
+                <a href="https://github.com/gianora/noranas/releases/download/v4.0.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">
+                  <span>SHA256SUMS.txt</span>
+                  <span class="mono-tag" data-i18n="rel_verify">Verifikasi</span>
+                </a>
+              </li>
+            </ul>
+            <a class="release-all-link" href="https://github.com/gianora/noranas/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer" data-i18n="rel_notes">Baca catatan rilis v4.0.0 di GitHub</a>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-band" id="connect" aria-labelledby="connect-heading">
+      <div class="container">
+        <div class="connect-top">
+          <div class="section-header">
+            <span class="mono-index" data-i18n="idx_connect">04 / KONEKSI KLIEN</span>
+            <h2 id="connect-heading" data-i18n="connect_title">Akses folder Samba dari Windows, macOS, dan iOS.</h2>
+            <p class="section-sub" data-i18n="connect_sub">
+              Masukkan IP LAN atau Tailscale server Anda di samping untuk melihat alamat mount yang tepat, lalu copy ke file manager perangkat Anda.
+            </p>
+          </div>
+
+          <form class="path-builder" id="pathBuilderForm" novalidate>
+            <div class="field-group">
+              <label for="hostInput" data-i18n="lbl_host">IP server atau hostname</label>
+              <input id="hostInput" name="host" type="text" value="192.168.1.3" autocomplete="off" spellcheck="false" required>
+            </div>
+            <div class="field-group">
+              <label for="shareInput" data-i18n="lbl_share">Nama folder share</label>
+              <input id="shareInput" name="share" type="text" value="Finance" autocomplete="off" spellcheck="false" required>
+            </div>
+            <p class="field-error" id="pathError" role="alert" hidden></p>
+          </form>
+        </div>
+
+        <div class="connect-table-wrap">
+          <table class="connect-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="th_platform">Platform</th>
+                <th scope="col" data-i18n="th_how">Cara membuka</th>
+                <th scope="col" data-i18n="th_path">Alamat koneksi</th>
+                <th scope="col" data-i18n="th_action">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Platform"><strong>Windows Explorer</strong></td>
+                <td data-label="Cara membuka" data-i18n="win_how">Tekan <code>Win + R</code> atau tempel di address bar File Explorer. Gunakan satu username per server; jalankan <code>net use * /delete /y</code> sebelum ganti user.</td>
+                <td data-label="Alamat koneksi"><code id="path-windows">\\192.168.1.3\Finance</code></td>
+                <td data-label="Aksi">
+                  <button type="button" class="btn-table-copy" id="copy-win-btn" data-copy-target="path-windows" data-i18n="btn_copy_path">Copy path</button>
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Platform"><strong>macOS Finder</strong></td>
+                <td data-label="Cara membuka" data-i18n="mac_how">Tekan <code>Cmd + K</code> (Connect to Server) lalu login memakai akun NAS.</td>
+                <td data-label="Alamat koneksi"><code id="path-macos">smb://192.168.1.3/Finance</code></td>
+                <td data-label="Aksi">
+                  <button type="button" class="btn-table-copy" id="copy-mac-btn" data-copy-target="path-macos" data-i18n="btn_copy_path">Copy path</button>
+                </td>
+              </tr>
+              <tr>
+                <td data-label="Platform"><strong>iPhone / iPad Files</strong></td>
+                <td data-label="Cara membuka" data-i18n="ios_how">Buka aplikasi Files, ketuk ikon menu, lalu pilih Connect to Server.</td>
+                <td data-label="Alamat koneksi"><code id="path-ios">smb://192.168.1.3</code></td>
+                <td data-label="Aksi">
+                  <button type="button" class="btn-table-copy" id="copy-ios-btn" data-copy-target="path-ios" data-i18n="btn_copy_path">Copy path</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>NoraNAS</strong>
+        <span data-i18n="footer_tag">Self-hosted NAS &amp; Samba Manager. Lisensi MIT.</span>
+      </div>
+      <nav class="footer-links" aria-label="Tautan proyek">
+        <a href="https://github.com/gianora/noranas" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/gianora/noranas/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/gianora/noranas/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
+        <a href="https://github.com/gianora/noranas/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
+        <a href="#top" data-i18n="footer_top">Kembali ke atas</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div
+    class="lightbox"
+    id="lightbox"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="lightboxTitle"
+    hidden
+  >
+    <div class="lightbox-backdrop" data-close-lightbox></div>
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <div>
+          <span class="mono-index" id="lightboxCounter">1 / 5</span>
+          <h2 id="lightboxTitle">Home Portal &amp; Telemetri Hardware Live</h2>
+        </div>
+        <button type="button" class="btn-close" id="lightboxClose" data-i18n="btn_close">Tutup</button>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightboxImg" src="assets/01-portal.jpg" alt="" width="1917" height="872">
+      </div>
+      <div class="lightbox-footer">
+        <p id="lightboxCaption"></p>
+        <div class="lightbox-controls">
+          <button type="button" class="btn-inline" id="lightboxPrev" data-i18n="btn_prev">Sebelumnya</button>
+          <button type="button" class="btn-inline" id="lightboxNext" data-i18n="btn_next">Berikutnya</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

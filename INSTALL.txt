@@ -1,0 +1,69 @@
+NoraNAS (Built in Rust) - Linux x86_64 Release Package
+======================================================
+
+Package contents:
+  NoraNAS      Ready-to-run Linux binary (no compiler or build tools needed)
+  install.sh   Installer (runtime packages + optional Samba only)
+  README.md    Project documentation
+  INSTALL.txt  This file
+
+Install on Ubuntu / Debian (x86_64, glibc 2.39+ / Ubuntu 24.04+):
+  cd ~/noranas-linux-x64
+  bash install.sh
+
+Installer prompts:
+  1. NAS storage root folder (default /srv/nas)
+  2. Web Portal port (default 5000)
+  3. Install Samba (SMB) and enable Disk/Samba management? (default Y)
+  4. New admin password (fresh install only, minimum 8 characters)
+
+No sudo prefix is required; the installer requests sudo when needed.
+Only runtime packages are installed; no compiler or build toolchain is needed.
+
+After installation:
+  systemctl status noranas --no-pager -l
+  curl -fsS http://127.0.0.1:5000/healthz; echo
+  Open http://<SERVER-IP>:5000 and sign in as admin.
+
+Creating a new share on the Target Storage Disk:
+  - NAS Root (/) : new folder is created at /srv/nas/<ShareName>
+                   on the system filesystem / (shared with the OS).
+  - HDD / disk   : new folder is created at <mount>/<ShareName>
+                   (e.g. /mnt/hdd/<ShareName>), bind-mounted to
+                   /srv/nas/<ShareName>, and appended to /etc/fstab
+                   with x-systemd.requires options so it survives reboot.
+  - Share name = folder name, one folder per name.
+  - Existing folders are REJECTED and never reused or overwritten.
+  - Before execution the UI shows a confirmation with the physical path,
+    NAS path, and exact fstab line. Failures are rolled back automatically.
+  - Manual legacy sections in /etc/samba/smb.conf (outside the
+    "# BEGIN/END NoraNAS MANAGED SHARES" block) are never modified.
+
+Fresh install with Samba:
+  The installer automatically creates the Samba account `admin` with the
+  same password as the Web Portal admin, so SMB login works immediately.
+  For other users, click "Sync to Samba" on the Samba page.
+  Generated initial upload/edit PINs (and a generated admin password if
+  applicable) are stored in `.bootstrap_credentials` (mode 0600) inside
+  /var/lib/noranas. Change them in Settings after first login.
+
+Windows SMB access:
+  Use \\<SERVER-IP>\<ShareName> with the SMB username/password.
+  A Windows PC can only connect to one server IP with one username at a
+  time. If switching users, run `net use * /delete /y` first.
+
+Update:
+  Re-run install.sh from the extracted newer package (or the one-line
+  installer). Existing database at /var/lib/noranas/settings.db, accounts,
+  shares, /srv/nas files, and legacy smb.conf sections are preserved.
+
+Uninstall:
+  sudo bash /opt/noranas/install.sh --uninstall
+  sudo bash /opt/noranas/install.sh --uninstall --purge-data
+
+Notes:
+  - The Linux binary is built on Ubuntu 24.04 x86_64 (glibc 2.39+).
+    For older distributions, build from source on that distribution or
+    use a compatible release.
+  - Source builds: run the installer from the repository with --from-source.
+  - Full documentation: README.md

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Upload Request - NoraNAS</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: hidden;
+            overflow-y: auto;
+        }
+        .custom-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .custom-scroll::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 9999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.18);
+            border-radius: 9999px;
+        }
+        .custom-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 17, 23, 0.6);
+            pointer-events: none;
+            z-index: 0;
+        }
+        .glass-card {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 16px 40px rgba(0,0,0,0.4);
+        }
+        .dropzone {
+            border: 2px dashed rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.03);
+            transition: all 0.2s ease;
+        }
+        .dropzone.dragover {
+            border-color: #3b82f6;
+            background: rgba(59, 130, 246, 0.08);
+        }
+        .btn-gradient {
+            background: #2563eb;
+            color: #ffffff;
+            transition: all 0.2s ease;
+        }
+        .btn-gradient:hover {
+            background: #1d4ed8;
+            transform: translateY(-1px);
+        }
+        .btn-gradient:active {
+            transform: translateY(1px);
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease forwards;
+        }
+    </style>
+</head>
+<body class="p-4 antialiased font-sans relative">
+    <div class="w-full max-w-[500px] my-auto py-4 relative z-10 animate-fade-in">
+        <div class="glass-card rounded-2xl overflow-hidden p-6 sm:p-8">
+            <!-- Header Section -->
+            <div class="text-center mb-6">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-xl bg-blue-600 text-white mb-4">
+                    <i class="bi bi-cloud-arrow-up text-2xl"></i>
+                </div>
+                <h1 class="text-2xl font-bold text-white tracking-tight">Upload Request</h1>
+                <p class="text-slate-400 text-sm mt-2">You have been requested to upload a file to:</p>
+                <div class="inline-flex items-center gap-2 mt-3 px-3 py-1.5 rounded-xl bg-slate-950/40 border border-white/5 text-blue-400 text-xs font-semibold">
+                    <i class="bi bi-folder-fill"></i>
+                    <span>/{{ folder_name }}</span>
+                </div>
+                {% if expiry_date %}
+                <div class="block mt-3 text-amber-400 text-xs font-medium">
+                    <i class="bi bi-calendar-event me-1"></i>
+                    <span>Valid until: <span class="font-bold">{{ expiry_date }}</span></span>
+                </div>
+                {% endif %}
+            </div>
+
+            <!-- Main Upload Section -->
+            <div id="uploadSection" class="space-y-5">
+                <!-- Dropzone Area -->
+                <div id="dropzone" class="dropzone rounded-xl p-6 text-center cursor-pointer flex flex-col items-center justify-center">
+                    <input type="file" id="fileInput" class="hidden" multiple>
+                    <i class="bi bi-cloud-upload text-4xl text-slate-400 mb-2" id="uploadIcon"></i>
+                    <p class="text-sm font-semibold text-white mb-1">Drag & drop files here</p>
+                    <p class="text-xs text-slate-400">or click to browse from device</p>
+                </div>
+
+                <!-- Selected File List -->
+                <div id="filesListContainer" class="hidden space-y-2.5">
+                    <div class="flex items-center justify-between px-1">
+                        <p class="text-xs font-bold text-slate-400 uppercase tracking-wider">Selected File(s)</p>
+                        <span id="selectedFilesCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-200 font-semibold">0 files</span>
+                    </div>
+                    <div id="filesList" class="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scroll"></div>
+                </div>
+
+                <!-- Progress Section -->
+                <div id="progressContainer" class="hidden space-y-2 bg-slate-950/40 p-4 rounded-xl border border-white/5">
+                    <div class="flex justify-between text-xs font-bold text-slate-300">
+                        <span id="currentFileName" class="truncate max-w-[70%]">Uploading...</span>
+                        <span id="progressPercent">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
+                        <div id="progressBar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                    <p id="progressDetail" class="text-[10px] text-slate-400 text-right mt-1">0 / 0 MB</p>
+                </div>
+
+                <!-- Action Button -->
+                <button id="btnStartUpload" disabled
+                        class="w-full bg-slate-800 text-slate-500 cursor-not-allowed font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2 transition-all duration-200">
+                    <i class="bi bi-upload text-sm"></i>
+                    <span>Start Upload</span>
+                </button>
+            </div>
+
+            <!-- Success Section -->
+            <div id="successCard" class="hidden text-center space-y-6 py-4 animate-fade-in">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400">
+                    <i class="bi bi-check2-all text-3xl"></i>
+                </div>
+                <div>
+                    <h2 class="text-xl font-bold text-white mb-2">Upload Successful!</h2>
+                    <p class="text-slate-400 text-sm leading-relaxed">Your file has been uploaded and stored securely.</p>
+                </div>
+                <div class="p-4 bg-slate-950/40 border border-white/5 rounded-2xl text-left">
+                    <p class="text-[10px] text-slate-500 uppercase tracking-widest font-bold mb-1">Uploaded File</p>
+                    <p id="uploadedFileName" class="text-sm font-semibold text-white truncate">filename.ext</p>
+                </div>
+                <div class="flex items-start gap-2.5 p-4 bg-amber-500/5 border border-amber-500/10 rounded-2xl text-left">
+                    <i class="bi bi-info-circle text-amber-400 mt-0.5 text-base"></i>
+                    <p class="text-xs text-slate-400 leading-relaxed font-medium">This upload link has now been invalidated. You cannot upload any more files using this link.</p>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="mt-8 pt-6 border-t border-white/5 flex justify-between items-center text-[9px] text-slate-500 font-bold uppercase tracking-wider">
+                <span>Secure Channel</span>
+                <span>File Station</span>
+            </div>
+        </div>
+        <div class="mt-8 flex justify-center">
+            <p class="text-slate-650 text-[10px] font-bold uppercase tracking-[0.2em]">&copy; File Station Security</p>
+        </div>
+    </div>
+
+    <script>
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const filesListContainer = document.getElementById('filesListContainer');
+        const filesList = document.getElementById('filesList');
+        const btnStartUpload = document.getElementById('btnStartUpload');
+        
+        const progressContainer = document.getElementById('progressContainer');
+        const currentFileName = document.getElementById('currentFileName');
+        const progressPercent = document.getElementById('progressPercent');
+        const progressBar = document.getElementById('progressBar');
+        const progressDetail = document.getElementById('progressDetail');
+
+        let selectedFiles = [];
+        const CHUNK_SIZE = 5 * 1024 * 1024;
+
+        // Trigger file browse on click
+        dropzone.addEventListener('click', () => fileInput.click());
+
+        fileInput.addEventListener('change', handleFilesSelect);
+
+        // Drag and Drop Events
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropzone.classList.add('dragover');
+        });
+
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.classList.remove('dragover');
+        });
+
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                handleFilesSelect();
+            }
+        });
+
+        function handleFilesSelect() {
+            if (fileInput.files.length > 0) {
+                selectedFiles = Array.from(fileInput.files);
+                renderFilesList();
+                btnStartUpload.disabled = false;
+                btnStartUpload.className = "btn-gradient w-full text-white font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2";
+            } else {
+                selectedFiles = [];
+                renderFilesList();
+                btnStartUpload.disabled = true;
+                btnStartUpload.className = "w-full bg-slate-800 text-slate-500 cursor-not-allowed font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2";
+            }
+        }
+
+        function escapeHtmlText(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatGuestBytes(bytes) {
+            if (!bytes || bytes <= 0) return '0 B';
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+            return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+        }
+
+        function renderFilesList() {
+            filesList.innerHTML = '';
+            const countBadge = document.getElementById('selectedFilesCountBadge');
+            if (!selectedFiles || selectedFiles.length === 0) {
+                filesListContainer.classList.add('hidden');
+                if (countBadge) countBadge.textContent = '0 files';
+                return;
+            }
+            filesListContainer.classList.remove('hidden');
+            if (countBadge) {
+                countBadge.textContent = selectedFiles.length === 1 ? '1 file' : `${selectedFiles.length} files`;
+            }
+            selectedFiles.forEach((file, idx) => {
+                const sizeLabel = formatGuestBytes(file.size);
+                const fileRow = document.createElement('div');
+                fileRow.className = "flex justify-between items-center gap-2 bg-white/[0.02] border border-white/5 p-3 rounded-xl text-xs";
+                fileRow.innerHTML = `
+                    <div class="flex items-center gap-2 truncate min-w-0 flex-1">
+                        <i class="bi bi-file-earmark-arrow-up text-blue-400 shrink-0"></i>
+                        <span class="text-slate-200 truncate font-medium" title="${escapeHtmlText(file.name)}">${escapeHtmlText(file.name)}</span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="text-slate-400 font-semibold">${sizeLabel}</span>
+                        <span id="guest-file-status-${idx}" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium">Ready</span>
+                    </div>
+                `;
+                filesList.appendChild(fileRow);
+            });
+        }
+
+        btnStartUpload.addEventListener('click', async () => {
+            if (!selectedFiles || selectedFiles.length === 0) return;
+
+            btnStartUpload.disabled = true;
+            btnStartUpload.classList.add('opacity-50', 'cursor-not-allowed');
+            progressContainer.classList.remove('hidden');
+
+            try {
+                for (let i = 0; i < selectedFiles.length; i++) {
+                    const isLastFile = (i === selectedFiles.length - 1);
+                    const statusBadge = document.getElementById(`guest-file-status-${i}`);
+                    if (statusBadge) {
+                        statusBadge.className = "text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-medium flex items-center gap-1";
+                        statusBadge.innerHTML = '<i class="bi bi-arrow-repeat animate-spin text-[9px]"></i> Uploading...';
+                    }
+                    await uploadFileInChunks(selectedFiles[i], isLastFile, i, selectedFiles.length);
+                    if (statusBadge) {
+                        statusBadge.className = "text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-medium flex items-center gap-1";
+                        statusBadge.innerHTML = '<i class="bi bi-check2"></i> Done';
+                    }
+                }
+                document.getElementById('uploadSection').classList.add('hidden');
+                document.getElementById('successCard').classList.remove('hidden');
+                document.getElementById('uploadedFileName').innerText = selectedFiles.length === 1 
+                    ? selectedFiles[0].name 
+                    : `${selectedFiles.length} files uploaded successfully`;
+            } catch(err) {
+                alert("Upload error: " + err);
+                btnStartUpload.disabled = false;
+                btnStartUpload.classList.remove('opacity-50', 'cursor-not-allowed');
+                progressContainer.classList.add('hidden');
+            }
+        });
+
+        function uploadFileInChunks(file, isLastFile, fileIdx, totalFilesCount) {
+            return new Promise((resolve, reject) => {
+                const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+                const uploadId = Date.now().toString() + '_' + fileIdx + '_' + Math.random().toString(36).substr(2, 9);
+                let currentChunk = 0;
+
+                currentFileName.innerText = `(${fileIdx + 1}/${totalFilesCount}) ${file.name}`;
+                updateProgress(0, file.size);
+
+                function sendNextChunk() {
+                    const start = currentChunk * CHUNK_SIZE;
+                    const end = Math.min(start + CHUNK_SIZE, file.size);
+                    const chunk = file.slice(start, end);
+
+                    const formData = new FormData();
+                    formData.append('file', chunk, file.name);
+                    formData.append('filename', file.name);
+                    formData.append('chunk_index', currentChunk);
+                    formData.append('total_chunks', totalChunks);
+                    formData.append('upload_id', uploadId);
+                    formData.append('is_last_file', isLastFile ? '1' : '0');
+
+                    const xhr = new XMLHttpRequest();
+                    xhr.open('POST', `/upload_request/{{ token }}/chunk`, true);
+
+                    xhr.onload = function() {
+                        if (xhr.status === 200) {
+                            currentChunk++;
+                            const uploadedSize = Math.min(currentChunk * CHUNK_SIZE, file.size);
+                            updateProgress(uploadedSize, file.size);
+
+                            if (currentChunk < totalChunks) {
+                                sendNextChunk();
+                            } else {
+                                resolve();
+                            }
+                        } else {
+                            try {
+                                const resp = JSON.parse(xhr.responseText);
+                                reject(resp.message || 'Upload failed');
+                            } catch(e) {
+                                reject(`HTTP ${xhr.status}: Upload failed`);
+                            }
+                        }
+                    };
+
+                    xhr.onerror = function() {
+                        reject('Network connection error during upload');
+                    };
+
+                    xhr.send(formData);
+                }
+
+                sendNextChunk();
+            });
+        }
+
+        function updateProgress(uploaded, total) {
+            const percent = total > 0 ? Math.min(100, Math.round((uploaded / total) * 100)) : 100;
+            progressBar.style.width = percent + '%';
+            progressPercent.innerText = percent + '%';
+            progressDetail.innerText = `${formatGuestBytes(uploaded)} / ${formatGuestBytes(total)}`;
+        }
+    </script>
+</body>
+</html>

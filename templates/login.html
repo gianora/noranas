@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Sign In - NoraNAS</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23818cf8'%3E%3Cpath fill-rule='evenodd' d='M15.528 2.973a.75.75 0 0 1 .472.696v8.662a.75.75 0 0 1-.472.696l-7.25 2.9a.75.75 0 0 1-.557 0l-7.25-2.9A.75.75 0 0 1 0 12.331V3.669a.75.75 0 0 1 .471-.696L7.443.184l.01-.003.268-.108a.75.75 0 0 1 .558 0l.269.108.01.003zM10.404 2 4.25 4.461 1.846 3.5 1 3.839v.4l6.5 2.6v7.922l.5.2.5-.2V6.84l6.5-2.6v-.4l-.846-.339L8 5.961 5.596 5l6.154-2.461z'/%3E%3C/svg%3E">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="/static/vendor/tailwind.min.css">
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background: #0d1117 url('/image.jpg?v={{ wallpaper_version }}') center/cover no-repeat fixed;
+            min-height: 100vh;
+            overflow-x: hidden;
+            overflow-y: auto;
+        }
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 17, 23, 0.6);
+            pointer-events: none;
+            z-index: 0;
+        }
+        .bg-blur-overlay {
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+        }
+        .glass-card {
+            background: rgba(15, 23, 42, 0.45);
+            backdrop-filter: blur(25px);
+            -webkit-backdrop-filter: blur(25px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.6);
+        }
+        .glow-input {
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.1);
+            color: #ffffff;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .glow-input:focus {
+            border-color: #5865f2;
+            box-shadow: 0 0 0 3px rgba(88,101,242,0.2);
+            background: rgba(255,255,255,0.07);
+            outline: none;
+        }
+        .btn-gradient {
+            background: linear-gradient(135deg, #5865f2 0%, #7c85f5 100%);
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 4px 15px rgba(88,101,242,0.3);
+        }
+        .btn-gradient:hover {
+            background: linear-gradient(135deg, #6674ff 0%, #8b94f8 100%);
+            box-shadow: 0 10px 25px -5px rgba(88,101,242,0.5);
+            transform: translateY(-1px);
+        }
+        .btn-gradient:active {
+            transform: translateY(1px) scale(0.98);
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        /* Custom scrollbar just in case */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body class="antialiased font-sans relative flex items-center justify-center min-h-screen w-screen p-0 m-0">
+    <!-- Clean dark background via CSS body class -->
+
+    <!-- Responsive Layout Container -->
+    <div class="w-full min-h-screen flex flex-col md:flex-row items-center justify-between p-6 md:p-16 lg:p-24 relative z-10 overflow-y-auto">
+        
+        <!-- Left Side: Custom NAS Clock & Status Info (Hidden or repositioned on mobile) -->
+        <div class="flex flex-col text-white mb-8 md:mb-0 md:max-w-md w-full md:w-auto text-left select-none animate-fade-in mt-4 md:mt-0">
+            <div class="mb-4">
+                <div class="text-5xl md:text-7xl lg:text-8xl font-light tracking-tight font-sans drop-shadow-md" id="live-time">00:00</div>
+                <div class="text-sm md:text-base lg:text-lg font-medium text-slate-200 tracking-wide mt-2 opacity-90 drop-shadow-sm" id="live-date">Monday, 1 January 2026</div>
+            </div>
+            <div class="mt-4 border-l-2 border-indigo-500 pl-4 py-1 hidden md:block">
+                <h2 class="text-lg font-semibold tracking-wide text-white drop-shadow-md">NoraNAS</h2>
+                <p class="text-xs text-slate-300 mt-1 opacity-80">Connected to your private self-hosted NAS. Ready to share and manage your files.</p>
+            </div>
+        </div>
+
+        <!-- Right Side: Login Glassmorphism Box -->
+        <div class="w-full max-w-[420px] animate-fade-in">
+            <div class="glass-card rounded-2xl overflow-hidden p-8 sm:p-10 border border-white/10">
+                <!-- Header / Logo -->
+                <div class="text-center mb-8">
+                    <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-slate-950/60 border border-white/10 shadow-inner mb-4 relative group">
+                        <i class="bi bi-box-seam-fill text-2xl text-indigo-400 group-hover:scale-110 transition-transform duration-300"></i>
+                    </div>
+                    <h1 class="text-xl font-bold text-white tracking-tight">Sign In</h1>
+                    <p class="text-xs text-slate-400 mt-1">Accessing NoraNAS Portal</p>
+                </div>
+
+                <!-- Notification Messages -->
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% if messages %}
+                        {% for category, message in messages %}
+                            <div class="mb-6 {{ 'bg-red-500/15 border-red-500/30 text-red-200' if category == 'danger' else 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200' }} border rounded-xl p-3.5 flex items-start gap-3 animate-fade-in">
+                                <i class="bi {{ 'bi-exclamation-triangle-fill text-red-400' if category == 'danger' else 'bi-check-circle-fill text-emerald-400' }} mt-0.5 text-base"></i>
+                                <div class="flex-1">
+                                    <p class="text-xs opacity-90 leading-relaxed font-medium">{{ message }}</p>
+                                </div>
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+                {% endwith %}
+
+                <!-- Tab Headers -->
+                <div class="flex bg-slate-950/50 p-1 rounded-xl border border-white/5 mb-6">
+                    <button type="button" onclick="switchLoginMethod('pin')" id="tab-pin" class="flex-1 py-2 text-xs font-semibold rounded-lg transition-all border-b-0 border-transparent bg-transparent text-white focus:outline-none">Account Login</button>
+                    <button type="button" onclick="switchLoginMethod('telegram')" id="tab-telegram" class="flex-1 py-2 text-xs font-semibold rounded-lg transition-all border-b-0 border-transparent bg-transparent text-slate-400 hover:text-white focus:outline-none">Admin OTP</button>
+                </div>
+
+                <!-- Username + Password Form -->
+                <form id="form-pin" method="post" action="{{ url_for('login') }}" class="space-y-4">
+                    <input type="hidden" name="login_method" value="password">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-300 mb-1.5 ml-1">Username</label>
+                        <div class="relative group">
+                            <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-blue-400 transition-colors">
+                                <i class="bi bi-person text-sm"></i>
+                            </div>
+                            <input type="text" name="username" id="username-input"
+                                   class="glow-input block w-full pl-10 pr-4 py-2.5 rounded-xl text-sm placeholder-slate-500"
+                                   placeholder="Enter Username" autocomplete="username" required autofocus>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-300 mb-1.5 ml-1">Password / PIN</label>
+                        <div class="relative group">
+                            <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 group-focus-within:text-blue-400 transition-colors">
+                                <i class="bi bi-shield-lock text-sm"></i>
+                            </div>
+                            <input type="password" name="password" id="pin-input"
+                                   class="glow-input block w-full pl-10 pr-10 py-2.5 rounded-xl text-sm placeholder-slate-500"
+                                   placeholder="Enter Password" autocomplete="current-password" required>
+                            <button type="button" onclick="togglePasswordVisibility()" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 transition-colors focus:outline-none">
+                                <i id="password-toggle-icon" class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <button type="submit" 
+                            class="btn-gradient w-full text-white font-medium py-3 px-5 rounded-xl flex items-center justify-center gap-2">
+                        <span>Sign In</span>
+                        <i class="bi bi-chevron-right text-xs"></i>
+                    </button>
+                </form>
+
+                <!-- Telegram Form -->
+                <div id="form-telegram" class="hidden space-y-5">
+                    <div id="otp-request-section">
+                        <div class="flex items-start gap-3 p-3.5 bg-blue-500/10 border border-blue-500/20 rounded-xl mb-5">
+                            <i class="bi bi-info-circle text-blue-400 mt-0.5 text-sm"></i>
+                            <p class="text-xs text-slate-300 leading-relaxed">Request a security code sent to the administrator Telegram bot.</p>
+                        </div>
+                        <button type="button" onclick="requestOTP()" id="btn-request-otp"
+                                class="w-full bg-slate-800/80 hover:bg-slate-700/80 text-white font-medium py-3 px-5 rounded-xl flex items-center justify-center gap-2 border border-white/5 hover:border-white/10 transition-all duration-200 active:scale-[0.98]">
+                            <i class="bi bi-telegram text-sm"></i>
+                            <span>Send Security Code</span>
+                        </button>
+                    </div>
+
+                    <form method="post" action="{{ url_for('login') }}" id="otp-verify-section" class="hidden space-y-5">
+                        <input type="hidden" name="login_method" value="telegram">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-300 mb-2 ml-1">Telegram OTP</label>
+                            <div class="relative group">
+                                <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                                    <i class="bi bi-shield-check text-sm"></i>
+                                </div>
+                                <input type="text" name="otp" maxlength="6"
+                                       class="glow-input block w-full pl-10 pr-4 py-2.5 rounded-xl text-sm tracking-[0.4em] text-center font-bold placeholder-slate-600 text-white" 
+                                       placeholder="······" required>
+                            </div>
+                        </div>
+
+                        <button type="submit" 
+                                class="btn-gradient w-full text-white font-medium py-3 px-5 rounded-xl flex items-center justify-center gap-2">
+                            <span>Verify & Sign In</span>
+                            <i class="bi bi-shield-check-fill text-sm"></i>
+                        </button>
+                        
+                        <button type="button" onclick="resetOTPRequest()" class="w-full text-center text-xs text-slate-400 hover:text-slate-200 transition-colors pt-1">
+                            Resend Code
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Footer details -->
+                <div class="mt-6 pt-5 border-t border-white/5 flex justify-center items-center text-[10px] text-slate-500 font-semibold select-none">
+                    <span class="flex items-center gap-1.5"><i class="bi bi-shield-lock-fill text-blue-500/70"></i> Secured Connection</span>
+                </div>
+            </div>
+            
+            <div class="mt-6 text-center select-none">
+                <p class="text-slate-500 text-[11px]">
+                    &copy; {{ current_year }} NoraNAS. All Rights Reserved.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Update Live Clock & Date
+        function updateClock() {
+            const timeEl = document.getElementById('live-time');
+            const dateEl = document.getElementById('live-date');
+            if (!timeEl || !dateEl) return;
+
+            const now = new Date();
+            let hours = now.getHours().toString().padStart(2, '0');
+            let minutes = now.getMinutes().toString().padStart(2, '0');
+            timeEl.textContent = `${hours}:${minutes}`;
+
+            const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            dateEl.textContent = now.toLocaleDateString('en-US', options);
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+
+        function togglePasswordVisibility() {
+            const pinInput = document.getElementById('pin-input');
+            const icon = document.getElementById('password-toggle-icon');
+            if (pinInput.type === 'password') {
+                pinInput.type = 'text';
+                icon.classList.remove('bi-eye');
+                icon.classList.add('bi-eye-slash');
+            } else {
+                pinInput.type = 'password';
+                icon.classList.add('bi-eye');
+                icon.classList.remove('bi-eye-slash');
+            }
+        }
+
+        function switchLoginMethod(method) {
+            const formPin = document.getElementById('form-pin');
+            const formTelegram = document.getElementById('form-telegram');
+            const tabPin = document.getElementById('tab-pin');
+            const tabTelegram = document.getElementById('tab-telegram');
+
+            if (method === 'pin') {
+                formPin.classList.remove('hidden');
+                formTelegram.classList.add('hidden');
+                
+                tabPin.classList.add('bg-slate-800/80', 'text-white');
+                tabPin.classList.remove('text-slate-400');
+                
+                tabTelegram.classList.remove('bg-slate-800/80', 'text-white');
+                tabTelegram.classList.add('text-slate-400');
+            } else {
+                formPin.classList.add('hidden');
+                formTelegram.classList.remove('hidden');
+                
+                tabTelegram.classList.add('bg-slate-800/80', 'text-white');
+                tabTelegram.classList.remove('text-slate-400');
+                
+                tabPin.classList.remove('bg-slate-800/80', 'text-white');
+                tabPin.classList.add('text-slate-400');
+            }
+        }
+        
+        // Initialize switch state
+        switchLoginMethod('pin');
+
+        function requestOTP() {
+            const btn = document.getElementById('btn-request-otp');
+            const originalText = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i> Sending...';
+
+            fetch('/request_telegram_otp', { method: 'POST' })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    document.getElementById('otp-request-section').classList.add('hidden');
+                    document.getElementById('otp-verify-section').classList.remove('hidden');
+                } else {
+                    alert(data.message);
+                    btn.disabled = false;
+                    btn.innerHTML = originalText;
+                }
+            })
+            .catch(e => {
+                alert("Failed to connect to server.");
+                btn.disabled = false;
+                btn.innerHTML = originalText;
+            });
+        }
+
+        function resetOTPRequest() {
+            document.getElementById('otp-request-section').classList.remove('hidden');
+            document.getElementById('otp-verify-section').classList.add('hidden');
+            const btn = document.getElementById('btn-request-otp');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-telegram text-sm"></i> <span>Send Security Code</span>';
+        }
+    </script>
+</body>
+</html>
