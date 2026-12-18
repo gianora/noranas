@@ -6,3 +6,13 @@
 *.html text eol=lf
 *.css text eol=lf
 *.js text eol=lf
+
+# Binary assets (no line-ending conversion; helps GitHub Linguist skip them)
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.exe binary
