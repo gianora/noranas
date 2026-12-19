@@ -14,6 +14,7 @@ use crate::AppState;
 use chrono::Local;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Cursor;
 use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
@@ -159,6 +160,31 @@ impl BotRuntime {
         self.call_with_timeout(method, payload, None).await
     }
 
+    async fn call_multipart(&self, method: &str, form: reqwest::multipart::Form) -> Option<Value> {
+        if self.token.is_empty() {
+            return None;
+        }
+        let url = format!("{}/bot{}/{}", self.api_base, self.token, method);
+        match self.client.post(&url).multipart(form).send().await {
+            Ok(resp) => match resp.json::<Value>().await {
+                Ok(v) => {
+                    if v["ok"].as_bool() != Some(true) {
+                        tracing::warn!("Telegram API {} error: {}", method, v);
+                    }
+                    Some(v)
+                }
+                Err(e) => {
+                    tracing::warn!("Telegram API {} invalid JSON: {}", method, e);
+                    None
+                }
+            },
+            Err(e) => {
+                tracing::warn!("Telegram API {} request failed: {}", method, e);
+                None
+            }
+        }
+    }
+
     async fn call_with_timeout(
         &self,
         method: &str,
@@ -210,27 +236,25 @@ impl BotRuntime {
         let _ = self.call("sendMessage", payload).await;
     }
 
-    async fn send_photo_or_message(
-        &self,
-        chat_id: &str,
-        photo_url: &str,
-        caption: &str,
-        markup: Value,
-    ) {
-        let payload = json!({
-            "chat_id": chat_value(chat_id),
-            "photo": photo_url,
-            "caption": caption,
-            "parse_mode": "HTML",
-            "reply_markup": markup
-        });
-        let res = self.call("sendPhoto", payload).await;
-        if res
-            .as_ref()
-            .and_then(|v| v["ok"].as_bool())
-            .unwrap_or(false)
-        {
-            return;
+    async fn send_qr_or_message(&self, chat_id: &str, qr_data: &str, caption: &str, markup: Value) {
+        if let Some(png) = generate_qr_png(qr_data) {
+            let chat_str = chat_id.to_string();
+            let part = reqwest::multipart::Part::bytes(png)
+                .file_name("qr.png")
+                .mime_str("image/png");
+            if let Ok(part) = part {
+                let form = reqwest::multipart::Form::new()
+                    .text("chat_id", chat_str)
+                    .text("caption", caption.to_string())
+                    .text("parse_mode", "HTML")
+                    .text("reply_markup", markup.to_string())
+                    .part("photo", part);
+                if let Some(res) = self.call_multipart("sendPhoto", form).await {
+                    if res["ok"].as_bool() == Some(true) {
+                        return;
+                    }
+                }
+            }
         }
         self.send_message(chat_id, caption, Some(markup)).await;
     }
@@ -316,7 +340,13 @@ impl BotRuntime {
                 if parts.len() >= 2 {
                     let raw_target = parts[1].trim_matches('/');
                     let dur = parts.get(2).copied().unwrap_or("24h");
-                    self.send_share_link_result(chat_id, raw_target, dur).await;
+                    let max_dl = parts
+                        .get(3)
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .unwrap_or(0)
+                        .max(0);
+                    self.send_share_link_result(chat_id, raw_target, dur, max_dl)
+                        .await;
                 } else {
                     let (body, markup) = self.build_browser_menu(chat_id, "share", "", 0);
                     self.send_message(chat_id, &body, Some(markup)).await;
@@ -520,8 +550,19 @@ impl BotRuntime {
                     None
                 } else if let Some(dur) = other.strip_prefix("shr_e:") {
                     let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
-                    self.send_share_link_result(&chat_id, &rel, dur).await;
+                    Some(build_max_downloads_menu(&rel, dur))
+                } else if let Some(rest) = other.strip_prefix("shr_m:") {
+                    let (dur, max_dl) = rest
+                        .split_once(':')
+                        .map(|(d, m)| (d, m.parse::<i64>().unwrap_or(0).max(0)))
+                        .unwrap_or(("24h", 0));
+                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
+                    self.send_share_link_result(&chat_id, &rel, dur, max_dl)
+                        .await;
                     None
+                } else if other == "shr_exp_back" {
+                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
+                    Some(build_expiry_menu(&rel, "share"))
                 } else if let Some(tok) = other.strip_prefix("rev_u:") {
                     let mut links = load_upload_links(&self.state);
                     if links.remove(tok).is_some() {
@@ -714,15 +755,17 @@ impl BotRuntime {
                 ]
             ]
         });
-        let qr = format!(
-            "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={}",
-            urlencoding::encode(&full_url)
-        );
-        self.send_photo_or_message(chat_id, &qr, &caption, markup)
+        self.send_qr_or_message(chat_id, &full_url, &caption, markup)
             .await;
     }
 
-    async fn send_share_link_result(&self, chat_id: &str, rel_path: &str, duration_code: &str) {
+    async fn send_share_link_result(
+        &self,
+        chat_id: &str,
+        rel_path: &str,
+        duration_code: &str,
+        max_downloads: i64,
+    ) {
         let (expires_at, dur_label) = parse_expiry_duration(duration_code);
         let base = base_url(&self.state);
         let clean_rel = rel_path.trim().replace('\\', "/").trim_matches('/').to_string();
@@ -760,7 +803,7 @@ impl BotRuntime {
                 expires_at,
                 password_hash: String::new(),
                 disabled: false,
-                max_downloads: 0,
+                max_downloads: max_downloads.max(0),
                 downloads: 0,
                 created_by: "telegram".to_string(),
             },
@@ -785,12 +828,18 @@ impl BotRuntime {
         } else {
             "Unlimited".to_string()
         };
+        let max_label = if max_downloads > 0 {
+            format!("{}x", max_downloads)
+        } else {
+            "Unlimited".to_string()
+        };
         let caption = format!(
-            "✅ <b>Public Download / Share Link Siap!</b>\n\n{}: <code>/{}</code>\n⏳ <b>Berlaku:</b> {} (<code>{}</code>)\n🔗 <b>Link:</b>\n{}\n\n<i>Scan QR atau bagikan link di atas untuk mengunduh langsung.</i>",
+            "✅ <b>Public Download / Share Link Siap!</b>\n\n{}: <code>/{}</code>\n⏳ <b>Berlaku:</b> {} (<code>{}</code>)\n📥 <b>Max Download:</b> {}\n🔗 <b>Link:</b>\n{}\n\n<i>Scan QR atau bagikan link di atas untuk mengunduh langsung.</i>",
             kind_label,
             html_escape(&clean_rel),
             html_escape(&dur_label),
             html_escape(&exp_display),
+            max_label,
             full_url
         );
         let markup = json!({
@@ -802,11 +851,7 @@ impl BotRuntime {
                 ]
             ]
         });
-        let qr = format!(
-            "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={}",
-            urlencoding::encode(&full_url)
-        );
-        self.send_photo_or_message(chat_id, &qr, &caption, markup)
+        self.send_qr_or_message(chat_id, &full_url, &caption, markup)
             .await;
     }
 
@@ -1039,11 +1084,13 @@ pub fn build_expiry_menu(rel_path: &str, mode: &str) -> (String, Value) {
     } else {
         ("📤 <b>Buat Public Upload Link</b>", "upl_e", "upl_back", "📁 Folder")
     };
+    let step = if mode == "share" { "2/3" } else { "2/2" };
     let text = format!(
-        "{}\n{}: <code>{}</code>\n\nLangkah 2/2: Pilih <b>masa berlaku (expired)</b> link:",
+        "{}\n{}: <code>{}</code>\n\nLangkah {}: Pilih <b>masa berlaku (expired)</b> link:",
         title,
         item_label,
-        html_escape(&display_target)
+        html_escape(&display_target),
+        step
     );
     let markup = json!({
         "inline_keyboard": [
@@ -1063,6 +1110,64 @@ pub fn build_expiry_menu(rel_path: &str, mode: &str) -> (String, Value) {
         ]
     });
     (text, markup)
+}
+
+pub fn build_max_downloads_menu(rel_path: &str, duration_code: &str) -> (String, Value) {
+    let display_target = if rel_path.trim_matches('/').is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", rel_path.trim_matches('/'))
+    };
+    let (_, dur_label) = parse_expiry_duration(duration_code);
+    let text = format!(
+        "📥 <b>Buat Public Download / Share Link</b>\n📥 Target: <code>{}</code>\n⏳ Berlaku: <b>{}</b>\n\nLangkah 3/3: Pilih <b>batas maksimal download</b> link:",
+        html_escape(&display_target),
+        html_escape(&dur_label)
+    );
+    let make_btn = |label: &str, val: i64| {
+        json!({
+            "text": label,
+            "callback_data": format!("shr_m:{}:{}", duration_code, val)
+        })
+    };
+    let markup = json!({
+        "inline_keyboard": [
+            [make_btn("1x Download", 1), make_btn("5x Download", 5)],
+            [make_btn("10x Download", 10), make_btn("25x Download", 25)],
+            [make_btn("50x Download", 50), make_btn("100x Download", 100)],
+            [make_btn("♾️ Unlimited", 0)],
+            [{"text": "⬅️ Kembali ke Masa Berlaku", "callback_data": "shr_exp_back"}]
+        ]
+    });
+    (text, markup)
+}
+
+fn generate_qr_png(data: &str) -> Option<Vec<u8>> {
+    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
+    let colors = code.to_colors();
+    let modules = code.width();
+    let quiet = 4usize;
+    let scale = 8usize;
+    let size = ((modules + quiet * 2) * scale) as u32;
+    let mut img = image::GrayImage::from_pixel(size, size, image::Luma([255u8]));
+    for y in 0..modules {
+        for x in 0..modules {
+            if colors[y * modules + x] == qrcode::Color::Dark {
+                let px0 = ((x + quiet) * scale) as u32;
+                let py0 = ((y + quiet) * scale) as u32;
+                for py in py0..py0 + scale as u32 {
+                    for px in px0..px0 + scale as u32 {
+                        img.put_pixel(px, py, image::Luma([0u8]));
+                    }
+                }
+            }
+        }
+    }
+    let mut cursor = Cursor::new(Vec::new());
+    image::DynamicImage::ImageLuma8(img)
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .ok()?;
+    Some(cursor.into_inner())
 }
 
 pub fn parse_expiry_duration(code: &str) -> (i64, String) {
@@ -1532,17 +1637,89 @@ mod tests {
         assert_eq!(captured.len(), 2);
         assert_eq!(captured[0].0, "/bottest-token/answerCallbackQuery");
         assert_eq!(captured[1].0, "/bottest-token/sendPhoto");
-        let photo_body: Value = serde_json::from_str(&captured[1].1).unwrap();
-        assert!(photo_body["photo"].as_str().unwrap().contains("qrserver.com"));
-        let caption = photo_body["caption"].as_str().unwrap();
-        assert!(caption.contains("/DropBox"));
-        assert!(caption.contains("/upload_request/"));
+        let photo_body = &captured[1].1;
+        assert!(photo_body.contains("filename=\"qr.png\""));
+        assert!(photo_body.contains("image/png"));
+        assert!(photo_body.contains("PNG"));
+        assert!(photo_body.contains("/DropBox"));
+        assert!(photo_body.contains("/upload_request/"));
+        assert!(!photo_body.contains("qrserver.com"));
         let links = load_upload_links(&bot.state);
         assert_eq!(links.len(), 1);
         let rec = links.values().next().unwrap();
         assert_eq!(rec.target_folder, "DropBox");
         assert_eq!(rec.created_by, "telegram");
         assert!(rec.expires_at > Local::now().timestamp());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn qr_generator_produces_valid_png() {
+        let png = generate_qr_png("https://example.com/share/abc123").unwrap();
+        assert_eq!(&png[..4], b"\x89PNG");
+        let img = image::load_from_memory(&png).unwrap();
+        assert!(img.width() >= 200 && img.width() == img.height());
+    }
+
+    #[test]
+    fn share_flow_offers_max_download_then_creates_limited_link() {
+        let (state, root) = test_state();
+        let base_dir = state.effective_storage_dir();
+        std::fs::create_dir_all(base_dir.join("Photos")).unwrap();
+        std::fs::write(base_dir.join("Photos/a.jpg"), b"img").unwrap();
+
+        let (_, menu) = build_max_downloads_menu("Photos/a.jpg", "24h");
+        let menu_str = menu.to_string();
+        for cb in [
+            "shr_m:24h:1",
+            "shr_m:24h:5",
+            "shr_m:24h:10",
+            "shr_m:24h:25",
+            "shr_m:24h:50",
+            "shr_m:24h:100",
+            "shr_m:24h:0",
+            "shr_exp_back",
+        ] {
+            assert!(menu_str.contains(cb), "missing {}", cb);
+        }
+
+        let (base, server) = mock_telegram_server(2);
+        let mut bot = test_bot(state);
+        bot.api_base = base;
+        bot.selected.insert("12345".to_string(), "Photos/a.jpg".to_string());
+        let expiry_cb = json!({
+            "id": "cb-2",
+            "data": "shr_e:24h",
+            "message": {"message_id": 8, "chat": {"id": 12345}, "text": "pick expiry"}
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(bot.handle_callback(&expiry_cb));
+        let captured = server.join().unwrap();
+        assert_eq!(captured[0].0, "/bottest-token/answerCallbackQuery");
+        assert_eq!(captured[1].0, "/bottest-token/editMessageText");
+        assert!(captured[1].1.contains("Langkah 3/3"));
+        assert!(captured[1].1.contains("shr_m:24h:5"));
+
+        let (base2, server2) = mock_telegram_server(2);
+        bot.api_base = base2;
+        let max_cb = json!({
+            "id": "cb-3",
+            "data": "shr_m:24h:5",
+            "message": {"message_id": 9, "chat": {"id": 12345}, "text": "pick max"}
+        });
+        rt.block_on(bot.handle_callback(&max_cb));
+        let captured2 = server2.join().unwrap();
+        assert_eq!(captured2[0].0, "/bottest-token/answerCallbackQuery");
+        assert_eq!(captured2[1].0, "/bottest-token/sendPhoto");
+        assert!(captured2[1].1.contains("Max Download:"));
+        assert!(captured2[1].1.contains("> 5x"));
+        let links = load_share_links(&bot.state);
+        assert_eq!(links.len(), 1);
+        let rec = links.values().next().unwrap();
+        assert_eq!(rec.rel_path, "Photos/a.jpg");
+        assert_eq!(rec.max_downloads, 5);
+        assert_eq!(rec.downloads, 0);
+        assert_eq!(rec.created_by, "telegram");
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -26,7 +26,7 @@ All notable changes to **NoraNAS** are documented in this file.
 - **Samba manager**: sync users with `smbpasswd`, validate configuration with `testparm -s`, create timestamped backups, reload `smbd`, and display active SMB clients.
 - **Strict department ACLs & root admin isolation**: Web File Station and Samba permissions derive from the same Access Matrix.
 - **User sessions & security**: SQLite-backed web sessions with revoke/logout-other-devices, brute-force protection, audit logs with CSV/JSON export, public share links, guest upload links, and Telegram login OTP/alerts.
-- **Interactive Telegram bot**: two-way long-polling bot with `/start`, `/menu`, `/help`, `/uploadlink`, `/sharelink` (`/share`), `/links`, `/resetlinks`, `/status`, `/cleanup`, and `/seturl`, including inline folder/file browsing, expiry picker, QR link delivery, revoke buttons, expired-link cleanup, and temp-file cleanup.
+- **Interactive Telegram bot**: two-way long-polling bot with `/start`, `/menu`, `/help`, `/uploadlink`, `/sharelink` (`/share`), `/links`, `/resetlinks`, `/status`, `/cleanup`, and `/seturl`, including inline folder/file browsing, expiry picker, max-download limit picker for share links, locally generated QR PNG delivery, revoke buttons, expired-link cleanup, and temp-file cleanup.
 
 ### Landing Page & Release Automation
 - Updated GitHub Pages landing page (Indonesian and English) for the Rust release, new install flow, and release assets.

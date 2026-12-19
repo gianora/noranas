@@ -25,7 +25,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 zip = { version = "2", default-features = false, features = ["deflate"] }
 mime_guess = "2"
 urlencoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+qrcode = { version = "0.14", default-features = false }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
