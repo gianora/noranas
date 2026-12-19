@@ -1204,7 +1204,13 @@ async fn test_public_share_links_and_guest_upload_links() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&bytes).contains("public.txt"));
+    let download_html = String::from_utf8_lossy(&bytes);
+    assert!(download_html.contains("public.txt"));
+    // The download page must not poll/reload itself while the browser is opening
+    // the download popup; a max-download limit would otherwise show the expired
+    // page before the file download actually starts.
+    assert!(!download_html.contains("watchExpired"));
+    assert!(!download_html.contains("window.location.reload"));
     let link_cookie = resp_hdrs
         .get(SET_COOKIE)
         .and_then(|v| v.to_str().ok())

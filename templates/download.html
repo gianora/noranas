@@ -168,31 +168,9 @@
         (function() {
             var btn = document.getElementById('downloadBtn');
             if (!btn) return;
-            var maxDl = parseInt(btn.getAttribute('data-max-downloads') || '0', 10);
-            if (!(maxDl > 0)) return;
-
-            var pollTimer = null;
-            function watchExpired() {
-                clearInterval(pollTimer);
-                var started = Date.now();
-                pollTimer = setInterval(function() {
-                    fetch(window.location.pathname + '?_=' + Date.now(), {
-                        cache: 'no-store',
-                        credentials: 'same-origin'
-                    }).then(function(r) {
-                        if (r.status === 410 || r.status === 403 || r.status === 404) {
-                            clearInterval(pollTimer);
-                            setTimeout(function() { window.location.reload(); }, 900);
-                        }
-                    }).catch(function() {});
-                    if (Date.now() - started > 30000) clearInterval(pollTimer);
-                }, 400);
-            }
-
             btn.addEventListener('click', function() {
                 var original = btn.innerHTML;
                 btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin" style="font-size: 20px;"></i> Downloading...';
-                watchExpired();
                 setTimeout(function() {
                     if (document.body.contains(btn)) btn.innerHTML = original;
                 }, 4000);
