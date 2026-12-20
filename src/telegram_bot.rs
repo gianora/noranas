@@ -970,33 +970,81 @@ impl BotRuntime {
     fn build_status_text(&self) -> (String, Value) {
         let snap = self.state.telemetry.sample();
         let base_dir = self.state.effective_storage_dir();
-        let disks = sysinfo::Disks::new_with_refreshed_list();
-        let target = std::fs::canonicalize(&base_dir).unwrap_or(base_dir.clone());
-        let mut best: Option<(u64, u64)> = None;
-        let mut best_len = 0usize;
-        for d in disks.list() {
-            let mp = d.mount_point();
-            if target.starts_with(mp) && mp.as_os_str().len() >= best_len {
-                best_len = mp.as_os_str().len();
-                best = Some((d.total_space(), d.available_space()));
-            } else if best.is_none() {
-                best = Some((d.total_space(), d.available_space()));
+        let (disk_list, _) = crate::disks::inspect_host_disks(&base_dir);
+        let mut disk_lines: Vec<String> = Vec::new();
+        let (mut total_used_gb, mut total_total_gb, mut total_free_gb) = (0.0f64, 0.0f64, 0.0f64);
+        for d in disk_list.iter().take(6) {
+            let kind = d["kind"].as_str().unwrap_or("Disk");
+            let mp = d["mountpoint"].as_str().unwrap_or("/");
+            let used_gb = d["used_gb"].as_f64().unwrap_or(0.0);
+            let total_gb = d["total_gb"].as_f64().unwrap_or(0.0);
+            let free_gb = d["free_gb"].as_f64().unwrap_or(0.0);
+            let pct = d["percent"].as_f64().unwrap_or(0.0);
+            if total_gb <= 0.0 {
+                continue;
+            }
+            total_used_gb += used_gb;
+            total_total_gb += total_gb;
+            total_free_gb += free_gb;
+            let warn = if pct >= 85.0 { " ⚠️" } else { "" };
+            disk_lines.push(format!(
+                "💽 <b>{} {}</b>: {} / {} ({:.1}%) <code>{}</code>{}",
+                html_escape(kind),
+                html_escape(mp),
+                format_bytes(gb_to_bytes(used_gb)),
+                format_bytes(gb_to_bytes(total_gb)),
+                pct,
+                progress_bar(pct, 10),
+                warn
+            ));
+        }
+        if disk_lines.is_empty() {
+            // Fallback for environments where no physical disk is reported.
+            let disks = sysinfo::Disks::new_with_refreshed_list();
+            let target = std::fs::canonicalize(&base_dir).unwrap_or(base_dir.clone());
+            let mut best: Option<(u64, u64)> = None;
+            let mut best_len = 0usize;
+            for d in disks.list() {
+                let mp = d.mount_point();
+                if target.starts_with(mp) && mp.as_os_str().len() >= best_len {
+                    best_len = mp.as_os_str().len();
+                    best = Some((d.total_space(), d.available_space()));
+                } else if best.is_none() {
+                    best = Some((d.total_space(), d.available_space()));
+                }
+            }
+            if let Some((total, free)) = best {
+                let used = total.saturating_sub(free);
+                let pct = if total > 0 {
+                    (used as f64 / total as f64) * 100.0
+                } else {
+                    0.0
+                };
+                let gb = 1024.0 * 1024.0 * 1024.0;
+                total_used_gb = used as f64 / gb;
+                total_total_gb = total as f64 / gb;
+                total_free_gb = free as f64 / gb;
+                disk_lines.push(format!(
+                    "💽 <b>Disk NAS</b>: {} / {} ({:.1}%) <code>{}</code>",
+                    format_bytes(used),
+                    format_bytes(total),
+                    pct,
+                    progress_bar(pct, 10)
+                ));
             }
         }
-        let (disk_total, disk_free, disk_used) = best
-            .map(|(t, a)| (t, a, t.saturating_sub(a)))
-            .unwrap_or((0, 0, 0));
-        let disk_pct = if disk_total > 0 {
-            (disk_used as f64 / disk_total as f64) * 100.0
+        let total_line = if total_total_gb > 0.0 {
+            format!(
+                "\n📦 <b>Total Storage:</b> {} / {} · Sisa {}",
+                format_bytes(gb_to_bytes(total_used_gb)),
+                format_bytes(gb_to_bytes(total_total_gb)),
+                format_bytes(gb_to_bytes(total_free_gb))
+            )
         } else {
-            0.0
+            String::new()
         };
-        let up_sec = sysinfo::System::uptime();
-        let up_days = up_sec / 86400;
-        let up_hrs = (up_sec % 86400) / 3600;
-        let up_mins = (up_sec % 3600) / 60;
-        let os_name = sysinfo::System::long_os_version()
-            .unwrap_or_else(|| std::env::consts::OS.to_string());
+        let up = fmt_uptime_id(sysinfo::System::uptime());
+        let os_name = os_pretty_name();
         let upload_links = load_upload_links(&self.state);
         let active_u = upload_links
             .values()
@@ -1007,35 +1055,78 @@ impl BotRuntime {
             .values()
             .filter(|v| compute_share_status(v) == "active")
             .count();
-        let temp_str = read_cpu_temp()
-            .map(|t| format!("\n🌡️ <b>Suhu CPU:</b> {:.1}°C", t))
-            .unwrap_or_default();
+        let temp = crate::disks::read_linux_cpu_temp();
+        let cpu_line = match temp {
+            Some(t) if t >= 80.0 => format!(
+                "⚡ <b>CPU:</b> {:.1}% · {:.1}°C ⚠️",
+                snap.cpu_pct, t
+            ),
+            Some(t) => format!("⚡ <b>CPU:</b> {:.1}% · {:.1}°C", snap.cpu_pct, t),
+            None => format!("⚡ <b>CPU:</b> {:.1}%", snap.cpu_pct),
+        };
+        let ram_warn = if snap.ram_pct >= 90.0 { " ⚠️" } else { "" };
+        let samba_st = crate::samba::get_samba_quick_status();
+        let shares = self.state.db.list_shares().unwrap_or_default();
+        let samba_shares = shares.iter().filter(|s| s.enable_samba).count();
+        let mut addrs: Vec<String> = Vec::new();
+        for iface in self.state.telemetry.sample_interfaces() {
+            let ip = iface["ipv4"].as_str().unwrap_or("").trim();
+            if ip.is_empty() || ip.starts_with("127.") || ip.starts_with("169.254.") {
+                continue;
+            }
+            let name = iface["name"].as_str().unwrap_or("").to_lowercase();
+            let label = if name.contains("tailscale") {
+                format!("Tailscale {}", ip)
+            } else {
+                ip.to_string()
+            };
+            if !addrs.iter().any(|a| a == &label) {
+                addrs.push(label);
+            }
+            if addrs.len() >= 2 {
+                break;
+            }
+        }
+        let net_addrs = if addrs.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", html_escape(&addrs.join(" / ")))
+        };
         let text = format!(
-            "📊 <b>Status Server &amp; NAS</b>\n\n🖥️ <b>OS:</b> {}\n⚡ <b>CPU:</b> {:.1}%{}\n💾 <b>RAM:</b> {} / {} ({:.1}%)\n💽 <b>Disk NAS:</b> {} / {} ({:.1}%)\n📦 <b>Sisa Disk:</b> {}\n⏱️ <b>Uptime:</b> {}h {}j {}m\n🔗 <b>Link Aktif:</b> {} Upload, {} Share\n🌐 <b>Base URL:</b> <code>{}</code>\n🕒 <b>Updated:</b> {}",
+            "📊 <b>Status Server &amp; NAS</b>\n\n🖥️ <b>{}</b> · NoraNAS v{}\n{}\n💾 <b>RAM:</b> {} / {} ({:.1}%){}\n{}{}\n🌐 <b>Network:</b> ↓ {} · ↑ {}{}\n🛠️ <b>Samba:</b> {} · {} Share\n🔗 <b>Link Aktif:</b> {} Upload, {} Share\n⏱️ <b>Uptime:</b> {}\n🕒 <b>Updated:</b> {}",
             html_escape(&os_name),
-            snap.cpu_pct,
-            temp_str,
+            env!("CARGO_PKG_VERSION"),
+            cpu_line,
             format_bytes(snap.ram_used),
             format_bytes(snap.ram_total),
             snap.ram_pct,
-            format_bytes(disk_used),
-            format_bytes(disk_total),
-            disk_pct,
-            format_bytes(disk_free),
-            up_days,
-            up_hrs,
-            up_mins,
+            ram_warn,
+            disk_lines.join("\n"),
+            total_line,
+            format_rate(snap.down_bps),
+            format_rate(snap.up_bps),
+            net_addrs,
+            samba_status_label(&samba_st),
+            samba_shares,
             active_u,
             active_s,
-            html_escape(&base_url(&self.state)),
-            Local::now().format("%H:%M:%S")
+            up,
+            Local::now().format("%d/%m %H:%M:%S")
         );
-        let markup = json!({
-            "inline_keyboard": [[
-                {"text": "🔄 Refresh", "callback_data": "sys_status"},
+        let portal = base_url(&self.state);
+        let mut rows: Vec<Value> = vec![json!([
+            {"text": "🔄 Refresh", "callback_data": "sys_status"},
+            {"text": "🔗 Kelola Link", "callback_data": "links_menu"}
+        ])];
+        if portal.starts_with("http://") || portal.starts_with("https://") {
+            rows.push(json!([
+                {"text": "🌐 Buka Portal", "url": format!("{}/portal", portal.trim_end_matches('/'))},
                 {"text": "🏠 Menu Utama", "callback_data": "main_menu"}
-            ]]
-        });
+            ]));
+        } else {
+            rows.push(json!([{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]));
+        }
+        let markup = json!({ "inline_keyboard": rows });
         (text, markup)
     }
 
@@ -1052,6 +1143,66 @@ impl BotRuntime {
         }
         rows.push(json!([{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]));
         (text, json!({"inline_keyboard": rows}))
+    }
+}
+
+fn progress_bar(pct: f64, width: usize) -> String {
+    let p = if pct.is_finite() {
+        pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let filled = (((p / 100.0) * width as f64).round() as usize).min(width);
+    format!("{}{}", "▓".repeat(filled), "░".repeat(width - filled))
+}
+
+fn gb_to_bytes(gb: f64) -> u64 {
+    (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0).round() as u64
+}
+
+fn fmt_uptime_id(secs: u64) -> String {
+    let days = secs / 86400;
+    let hours = (secs % 86400) / 3600;
+    let mins = (secs % 3600) / 60;
+    if days > 0 {
+        format!("{} hari {} jam", days, hours)
+    } else if hours > 0 {
+        format!("{} jam {} mnt", hours, mins)
+    } else if mins > 0 {
+        format!("{} mnt", mins)
+    } else {
+        format!("{} dtk", secs)
+    }
+}
+
+fn format_rate(bytes_per_sec: f64) -> String {
+    let b = if bytes_per_sec.is_finite() && bytes_per_sec > 0.0 {
+        bytes_per_sec.round() as u64
+    } else {
+        0
+    };
+    format!("{}/s", format_bytes(b))
+}
+
+fn samba_status_label(code: &str) -> &'static str {
+    match code {
+        "active" => "Active",
+        "windows" => "Windows SMB",
+        "not_installed" => "Not Installed",
+        "activating" => "Starting",
+        "failed" => "Failed",
+        _ => "Stopped",
+    }
+}
+
+fn os_pretty_name() -> String {
+    let name = sysinfo::System::name().unwrap_or_default();
+    let ver = sysinfo::System::os_version().unwrap_or_default();
+    let s = format!("{} {}", name.trim(), ver.trim()).trim().to_string();
+    if s.is_empty() {
+        sysinfo::System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_string())
+    } else {
+        s
     }
 }
 
@@ -1368,26 +1519,6 @@ fn cleanup_temp_files(state: &AppState) -> (usize, u64) {
         }
     }
     (removed, freed)
-}
-
-fn read_cpu_temp() -> Option<f64> {
-    let candidates = [
-        "/sys/class/thermal/thermal_zone0/temp",
-        "/sys/class/thermal/thermal_zone1/temp",
-        "/sys/class/hwmon/hwmon0/temp1_input",
-    ];
-    for path in candidates {
-        if let Ok(txt) = std::fs::read_to_string(path) {
-            if let Ok(v) = txt.trim().parse::<f64>() {
-                let val = if v > 1000.0 { v / 1000.0 } else { v };
-                if val > 0.0 && val < 150.0 {
-                    return Some(val);
-                }
-            }
-        }
-    }
-    // best-effort fallback: return none rather than blocking
-    None
 }
 
 #[cfg(test)]
@@ -1766,6 +1897,47 @@ mod tests {
         for cb in ["upl_menu", "shr_menu", "links_menu", "sys_status", "cleanup_check"] {
             assert!(flat.contains(cb), "missing callback {}", cb);
         }
+    }
+
+    #[test]
+    fn status_text_reports_disks_services_network_and_version() {
+        let (state, root) = test_state();
+        let bot = test_bot(state);
+        let (text, markup) = bot.build_status_text();
+        assert!(text.contains("Status Server &amp; NAS"), "{}", text);
+        assert!(
+            text.contains(&format!("NoraNAS v{}", env!("CARGO_PKG_VERSION"))),
+            "{}",
+            text
+        );
+        assert!(text.contains("RAM:"), "{}", text);
+        assert!(text.contains("Samba:"), "{}", text);
+        assert!(text.contains("Network:"), "{}", text);
+        assert!(text.contains("Uptime:"), "{}", text);
+        assert!(text.contains("Updated:"), "{}", text);
+        assert!(text.contains("Total Storage:") || text.contains("Disk NAS"), "{}", text);
+        let keys = markup.to_string();
+        assert!(keys.contains("sys_status"), "{}", keys);
+        assert!(keys.contains("links_menu"), "{}", keys);
+        assert!(keys.contains("main_menu"), "{}", keys);
+        assert!(keys.contains("/portal"), "{}", keys);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn helpers_format_bar_uptime_rate_and_samba_labels() {
+        assert_eq!(progress_bar(0.0, 10), "░░░░░░░░░░");
+        assert_eq!(progress_bar(15.0, 10), "▓▓░░░░░░░░");
+        assert_eq!(progress_bar(100.0, 10), "▓▓▓▓▓▓▓▓▓▓");
+        assert_eq!(progress_bar(f64::NAN, 10), "░░░░░░░░░░");
+        assert_eq!(fmt_uptime_id(14 * 86400 + 23 * 3600 + 38 * 60), "14 hari 23 jam");
+        assert_eq!(fmt_uptime_id(2 * 3600 + 5 * 60), "2 jam 5 mnt");
+        assert_eq!(fmt_uptime_id(42), "42 dtk");
+        assert_eq!(format_rate(0.0), "0 B/s");
+        assert!(format_rate(1536.0).ends_with("KB/s"));
+        assert_eq!(samba_status_label("active"), "Active");
+        assert_eq!(samba_status_label("not_installed"), "Not Installed");
+        assert_eq!(samba_status_label("inactive"), "Stopped");
     }
 
     #[test]

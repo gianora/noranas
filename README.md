@@ -107,7 +107,7 @@ HDD (/mnt/hdd) (378 GB free)
 - **Samba Manager** — managed `smb.conf` block, `testparm` validation, timestamped backups, active client list, click-to-copy share paths.
 - **Users & ACLs** — departments, Access Matrix (Read / Read + Upload / Full), suspended-user session invalidation, root admin isolation.
 - **Security** — CSP baseline headers, session expiry (24h idle / 7d absolute), minimum 8-character passwords, brute-force protection, audit logs, Telegram OTP/alerts.
-- **Telegram Bot** — interactive two-way bot (long polling): `/start` & `/menu`, `/uploadlink`, `/sharelink`, `/links`, `/resetlinks`, `/status`, `/cleanup`, `/seturl` with inline folder/file browsing, revoke, expired-link cleanup and temp cleanup buttons.
+- **Telegram Bot** - interactive two-way bot (long polling): `/start` & `/menu`, `/uploadlink`, `/sharelink`, `/links`, `/resetlinks`, `/status` (per-disk storage bars, network, Samba state, uptime), `/cleanup`, `/seturl` with inline folder/file browsing, revoke, expired-link cleanup and temp cleanup buttons.
 - **Backup** — download a ZIP snapshot of `settings.db` and link registries (`/srv/nas` files are backed up separately).
 
 ---
