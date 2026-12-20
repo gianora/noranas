@@ -790,7 +790,7 @@ window.copyTextField = function(elId) {
     const el = document.getElementById(elId);
     const val = el ? (el.textContent || '').trim() : '';
     if (!val || val === '--') return;
-    navigator.clipboard.writeText(val).then(() => showPortalToast('Path copied to clipboard.')).catch(() => {});
+    if (typeof copyPortalText === 'function') copyPortalText(val, 'Path copied to clipboard.');
 };
 
 // Storage Disk Inspector (SSD / HDD)
@@ -890,7 +890,7 @@ window.generateBindHelper = async function() {
 window.copyBindCommands = function() {
     const txt = document.getElementById('bindCommandsPre')?.textContent || '';
     if (!txt) return;
-    navigator.clipboard.writeText(txt).then(() => showPortalToast('Bind-mount commands copied!')).catch(() => {});
+    if (typeof copyPortalText === 'function') copyPortalText(txt, 'Bind-mount commands copied!');
 };
 
 window.applyBindMountNow = async function() {

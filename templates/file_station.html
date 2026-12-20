@@ -3188,35 +3188,37 @@
             fetchFolderList(path);
         };
 
-        // Copy Share Link
+        // Copy Share Link (works on HTTPS and plain HTTP LAN)
         const copyBtn = document.getElementById('copyShareLinkBtn');
         if(copyBtn) {
             copyBtn.addEventListener('click', function() {
                 const input = document.getElementById('shareLinkInput');
                 if (!input || !input.value) return;
                 input.select();
-                navigator.clipboard.writeText(input.value).then(() => {
-                    const original = this.innerHTML;
-                    this.innerHTML = '<i class="bi bi-check-lg text-emerald-400"></i>';
+                const btn = this;
+                copyTextCompat(input.value, () => {
+                    const original = btn.innerHTML;
+                    btn.innerHTML = '<i class="bi bi-check-lg text-emerald-400"></i>';
                     showShareModalFeedback('share', 'success', 'Link copied to clipboard!');
-                    setTimeout(() => { this.innerHTML = original; }, 2000);
-                });
+                    setTimeout(() => { btn.innerHTML = original; }, 2000);
+                }, () => showShareModalFeedback('share', 'error', 'Copy failed. Select the link and copy it manually.'));
             });
         }
 
-        // Copy Share Upload Link
+        // Copy Share Upload Link (works on HTTPS and plain HTTP LAN)
         const copyUploadBtn = document.getElementById('copyShareUploadLinkBtn');
         if(copyUploadBtn) {
             copyUploadBtn.addEventListener('click', function() {
                 const input = document.getElementById('shareUploadLinkInput');
                 if (!input || !input.value) return;
                 input.select();
-                navigator.clipboard.writeText(input.value).then(() => {
-                    const original = this.innerHTML;
-                    this.innerHTML = '<i class="bi bi-check-lg text-emerald-400"></i>';
+                const btn = this;
+                copyTextCompat(input.value, () => {
+                    const original = btn.innerHTML;
+                    btn.innerHTML = '<i class="bi bi-check-lg text-emerald-400"></i>';
                     showShareModalFeedback('upload', 'success', 'Upload link copied to clipboard!');
-                    setTimeout(() => { this.innerHTML = original; }, 2000);
-                });
+                    setTimeout(() => { btn.innerHTML = original; }, 2000);
+                }, () => showShareModalFeedback('upload', 'error', 'Copy failed. Select the link and copy it manually.'));
             });
         }
 
@@ -4045,7 +4047,7 @@
                     </div>
                     <div class="flex items-center gap-1.5">
                         <input type="text" readonly value="${_esc(d.active_link.url)}" class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-[11px] font-mono text-slate-200">
-                        <button type="button" onclick="navigator.clipboard.writeText('${_esc(d.active_link.url)}'); showWfsToast('Share link copied!');" class="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold shrink-0">Copy</button>
+                        <button type="button" onclick="copyTextCompat('${_esc(d.active_link.url)}', () => showWfsToast('Share link copied!'))" class="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold shrink-0">Copy</button>
                     </div>
                 </div>` : '';
 

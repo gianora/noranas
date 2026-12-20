@@ -722,9 +722,7 @@ if (pwForm) {
     };
     window.copyNetVal = function(val) {
         if (!val) return;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(val).then(() => showPortalToast(`Copied: ${val}`)).catch(() => {});
-        }
+        if (typeof copyPortalText === 'function') copyPortalText(val, `Copied: ${val}`);
     };
     window.loadNetworkDetails = async function() {
         const body = document.getElementById('netModalBody');

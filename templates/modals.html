@@ -1117,15 +1117,54 @@
         }).join('');
     }
 
+    window.copyTextCompat = function(text, onDone, onFail) {
+        const t = String(text == null ? '' : text);
+        if (!t) return;
+        const fallback = () => {
+            let ok = false;
+            let ta = null;
+            try {
+                ta = document.createElement('textarea');
+                ta.value = t;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.top = '-1000px';
+                ta.style.left = '-1000px';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.focus();
+                ta.select();
+                ta.setSelectionRange(0, ta.value.length);
+                ok = document.execCommand('copy');
+            } catch (e) {
+                ok = false;
+            } finally {
+                if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+            }
+            if (ok) {
+                if (typeof onDone === 'function') onDone();
+            } else if (typeof onFail === 'function') {
+                onFail();
+            }
+        };
+        if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(t).then(() => {
+                if (typeof onDone === 'function') onDone();
+            }).catch(fallback);
+        } else {
+            fallback();
+        }
+    };
+
     window.copyManagedLink = function(url, btn) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(url).then(() => {
+        copyTextCompat(url, () => {
+            if (btn) {
                 const orig = btn.innerHTML;
                 btn.innerHTML = '<i class="bi bi-check2 text-emerald-400"></i>';
                 setTimeout(() => { btn.innerHTML = orig; }, 1500);
-                showLinksFeedback('Link copied to clipboard.');
-            });
-        }
+            }
+            showLinksFeedback('Link copied to clipboard.');
+        }, () => showLinksFeedback('Copy failed. Select the URL and copy it manually.', true));
     };
 
     window.toggleManagedLink = function(kind, token) {

@@ -348,7 +348,7 @@
 
         window.copyMigCommands = function() {
             const txt = document.getElementById('migCommandsPre')?.textContent || '';
-            if (txt) navigator.clipboard.writeText(txt).then(() => showPortalToast('Migration commands copied!')).catch(() => {});
+            if (txt && typeof copyPortalText === 'function') copyPortalText(txt, 'Migration commands copied!');
         };
 
         window.closeDiskMigrationModal = function() {

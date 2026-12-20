@@ -19,6 +19,7 @@ All notable changes to **NoraNAS** are documented in this file.
 - **English UI throughout**: all remaining Indonesian interface strings were translated to English.
 - **Portal storage card**: displays `NAS Root (/)` and `HDD (/mnt/hdd)` with deduplicated filesystem totals.
 - **Click-to-copy share path**: share paths in Samba Share Manager and Shared Folders can be clicked to copy, with a clipboard fallback for plain HTTP LAN access.
+- **Copy buttons on plain HTTP LAN**: Active Links Manager URL copy, share/upload link copy, active share link copy, network value copy, and migration/bind-mount command copy now use a selection-based clipboard fallback when the browser is not in a secure context (for example `http://192.168.x.x:5000`).
 - **Cleaner installer output**: removed build-tool/Rust jargon from end-user installation messages.
 
 ### Samba, Users & Security
