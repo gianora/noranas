@@ -260,6 +260,15 @@ fn move_to_trash(
     rel_path: &str,
     deleted_by: &str,
 ) -> Result<(String, String), std::io::Error> {
+    if crate::disks::is_linux_mount_point(abs_path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!(
+                "Folder '/{}' is a disk mount point (bind-mounted share) and cannot be moved to the Recycle Bin directly. Remove the bind mount first, then delete the folder.",
+                clean_rel_path(rel_path)
+            ),
+        ));
+    }
     let trash_dir = base_dir.join(".trash");
     std::fs::create_dir_all(&trash_dir)?;
     let full_id = Uuid::new_v4().simple().to_string();
@@ -334,6 +343,13 @@ fn wants_json_response(headers: &HeaderMap) -> bool {
             .and_then(|v| v.to_str().ok())
             .map(|v| v.contains("application/json"))
             .unwrap_or(false)
+}
+
+fn purge_folder_shares(state: &AppState, rel: &str) {
+    let removed = state.db.purge_shares_under_path(rel).unwrap_or(0);
+    if removed > 0 {
+        crate::routes::admin_routes::spawn_auto_smb_apply(state);
+    }
 }
 
 fn redirect_to_folder(rel: &str) -> Response {
@@ -1470,6 +1486,7 @@ pub async fn delete_file(
 
     match move_to_trash(&base_dir, &abs, &rel, &user.username) {
         Ok((tid, _name)) => {
+            purge_folder_shares(&state, &rel);
             let _ = state.db.log_audit_event(
                 "DELETE",
                 &format_actor_label(&user),
@@ -1526,6 +1543,7 @@ pub async fn bulk_delete(
             continue;
         }
         if move_to_trash(&base_dir, &abs, &rel, &user.username).is_ok() {
+            purge_folder_shares(&state, &rel);
             moved += 1;
         }
     }

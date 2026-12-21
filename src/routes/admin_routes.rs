@@ -964,7 +964,7 @@ pub async fn api_users_list(
 
 /// Silently auto-sync SMB shares, NTFS ACLs, and Windows Firewall in a background thread
 /// when NoraNAS has native admin/root privileges (skipped in non-elevated tests).
-fn spawn_auto_smb_apply(state: &AppState) {
+pub(crate) fn spawn_auto_smb_apply(state: &AppState) {
     if !crate::samba::can_auto_sync_silently() {
         return;
     }

@@ -1238,6 +1238,34 @@ impl Database {
         Ok(n > 0)
     }
 
+    /// Remove share records whose folder was deleted at or below `rel_path`.
+    /// Returns the number of removed shares.
+    pub fn purge_shares_under_path(&self, rel_path: &str) -> DbResult<usize> {
+        let rel = rel_path
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_string();
+        if rel.is_empty() {
+            return Ok(0);
+        }
+        let targets: Vec<i64> = self
+            .list_shares()?
+            .into_iter()
+            .filter(|sh| {
+                let p = sh.path.replace('\\', "/").trim_matches('/').to_string();
+                !p.is_empty() && (p == rel || p.starts_with(&format!("{}/", rel)))
+            })
+            .map(|sh| sh.id)
+            .collect();
+        let mut removed = 0usize;
+        for id in targets {
+            if self.delete_share(id).unwrap_or(false) {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     pub fn create_user(
         &self,
         username: &str,
@@ -1498,6 +1526,26 @@ mod tests {
         let shares = db.list_shares().unwrap();
         assert_eq!(shares.len(), 1);
         assert_eq!(shares[0].name, "Shared Root");
+    }
+
+    #[test]
+    fn purge_shares_under_deleted_folder() {
+        let db = Database::open_in_memory().unwrap();
+        db.init_and_migrate("shared_files", "5001").unwrap();
+        let finance = db
+            .create_share("Finance", "Finance", "", true, false)
+            .unwrap();
+        let nested = db
+            .create_share("FinanceDocs", "Finance/Docs", "", true, false)
+            .unwrap();
+        let other = db
+            .create_share("Others", "Finance2", "", true, false)
+            .unwrap();
+        let removed = db.purge_shares_under_path("/Finance/").unwrap();
+        assert_eq!(removed, 2);
+        let left = db.list_shares().unwrap();
+        assert!(left.iter().all(|s| s.id != finance.id && s.id != nested.id));
+        assert!(left.iter().any(|s| s.id == other.id));
     }
 
     #[test]

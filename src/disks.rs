@@ -74,7 +74,21 @@ fn read_mountinfo() -> Vec<MountEntry> {
     Vec::new()
 }
 
-fn clean_abs_path(path: &str) -> String {
+/// Returns true when `path` is itself a Linux mount point (for example a
+/// bind-mounted NAS share folder). Renaming or deleting such a directory
+/// without unmounting fails with EBUSY and can partially delete mounted data.
+pub fn is_linux_mount_point(path: &Path) -> bool {
+    if !is_linux_host() {
+        return false;
+    }
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = clean_abs_path(&canon.to_string_lossy());
+    read_mountinfo()
+        .iter()
+        .any(|e| clean_abs_path(&e.mount_point) == target)
+}
+
+pub fn clean_abs_path(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed == "/" {
         "/".to_string()

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
+use sysinfo::{Disks, Networks, ProcessesToUpdate, System, ThreadKind};
 
 use crate::auth::{is_admin_user, resolve_current_user};
 use crate::AppState;
@@ -29,6 +29,10 @@ pub struct TelemetryMonitor {
 
 struct TelemetryInner {
     sys: System,
+    /// Dedicated sampler for the process list. Keeping it separate from `sys`
+    /// guarantees CPU totals and per-process CPU deltas cover the same interval
+    /// (telemetry polling refreshes `sys` independently).
+    proc_sys: System,
     networks: Networks,
     last_cpu_refresh: Instant,
     last_net_refresh: Instant,
@@ -60,6 +64,9 @@ impl Default for TelemetryMonitor {
         let mut sys = System::new();
         sys.refresh_cpu_usage();
         sys.refresh_memory();
+        let mut proc_sys = System::new();
+        proc_sys.refresh_memory();
+        proc_sys.refresh_processes(ProcessesToUpdate::All, true);
         let networks = Networks::new_with_refreshed_list();
         let (mut total_recv, mut total_sent) = (0u64, 0u64);
         for (name, data) in networks.list() {
@@ -74,6 +81,7 @@ impl Default for TelemetryMonitor {
         Self {
             inner: Arc::new(Mutex::new(TelemetryInner {
                 sys,
+                proc_sys,
                 networks,
                 last_cpu_refresh: now,
                 last_net_refresh: now,
@@ -164,19 +172,22 @@ impl TelemetryMonitor {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if now.duration_since(g.last_proc_refresh).as_secs_f64() >= 0.45
-            || g.sys.processes().is_empty()
+            || g.proc_sys.processes().is_empty()
         {
-            g.sys.refresh_memory();
-            g.sys.refresh_processes(ProcessesToUpdate::All, true);
+            g.proc_sys.refresh_memory();
+            g.proc_sys.refresh_processes(ProcessesToUpdate::All, true);
             g.last_proc_refresh = now;
         }
-        let cores = g.sys.cpus().len().max(1) as f64;
-        let total_mem = g.sys.total_memory().max(1) as f64;
+        let cores = g.proc_sys.cpus().len().max(1) as f64;
+        let total_mem = g.proc_sys.total_memory().max(1) as f64;
 
         let mut procs: Vec<(f64, f64, Value)> = g
-            .sys
+            .proc_sys
             .processes()
             .values()
+            // sysinfo on Linux also lists every user thread from /proc/<pid>/task
+            // as a process; they share the parent's RSS and inflate the list.
+            .filter(|p| p.thread_kind() != Some(ThreadKind::Userland))
             .map(|p| {
                 let cpu = round1((p.cpu_usage() as f64 / cores).clamp(0.0, 100.0));
                 let mem_bytes = p.memory() as f64;
@@ -232,6 +243,14 @@ impl TelemetryMonitor {
         }
         interfaces
     }
+}
+
+fn share_folder_exists(base_dir: &Path, rel: &str) -> bool {
+    let clean = rel.replace('\\', "/").trim_matches('/').to_string();
+    if clean.is_empty() {
+        return true;
+    }
+    base_dir.join(&clean).is_dir()
 }
 
 fn fmt_uptime(secs: u64) -> String {
@@ -340,7 +359,13 @@ pub async fn portal_home(State(state): State<AppState>, headers: HeaderMap) -> R
         Vec::new()
     };
     let all_shares = if admin {
-        state.db.list_shares().unwrap_or_default()
+        state
+            .db
+            .list_shares()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| share_folder_exists(&base_dir, &s.path))
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -349,6 +374,9 @@ pub async fn portal_home(State(state): State<AppState>, headers: HeaderMap) -> R
             .db
             .get_effective_shares_for_user(&user)
             .unwrap_or_default()
+            .into_iter()
+            .filter(|es| share_folder_exists(&base_dir, &es.share.path))
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -668,6 +696,7 @@ pub async fn api_portal_quick_search(
         })
         .collect();
 
+    let base_dir = state.effective_storage_dir();
     let shares_out: Vec<Value> = if admin {
         state
             .db
@@ -675,9 +704,10 @@ pub async fn api_portal_quick_search(
             .unwrap_or_default()
             .into_iter()
             .filter(|sh| {
-                q.is_empty()
-                    || sh.name.to_lowercase().contains(&q)
-                    || sh.path.to_lowercase().contains(&q)
+                share_folder_exists(&base_dir, &sh.path)
+                    && (q.is_empty()
+                        || sh.name.to_lowercase().contains(&q)
+                        || sh.path.to_lowercase().contains(&q))
             })
             .take(8)
             .map(|sh| {
@@ -704,9 +734,10 @@ pub async fn api_portal_quick_search(
             .unwrap_or_default()
             .into_iter()
             .filter(|es| {
-                q.is_empty()
-                    || es.share.name.to_lowercase().contains(&q)
-                    || es.share.path.to_lowercase().contains(&q)
+                share_folder_exists(&base_dir, &es.share.path)
+                    && (q.is_empty()
+                        || es.share.name.to_lowercase().contains(&q)
+                        || es.share.path.to_lowercase().contains(&q))
             })
             .take(8)
             .map(|es| {

@@ -223,7 +223,7 @@ impl BotRuntime {
         self.chat_ids.iter().any(|c| c == chat_id)
     }
 
-    async fn send_message(&self, chat_id: &str, text: &str, markup: Option<Value>) {
+    async fn send_message(&self, chat_id: &str, text: &str, markup: Option<Value>) -> bool {
         let mut payload = json!({
             "chat_id": chat_value(chat_id),
             "text": text,
@@ -233,7 +233,11 @@ impl BotRuntime {
         if let Some(m) = markup {
             payload["reply_markup"] = m;
         }
-        let _ = self.call("sendMessage", payload).await;
+        self.call("sendMessage", payload)
+            .await
+            .as_ref()
+            .and_then(|v| v["ok"].as_bool())
+            .unwrap_or(false)
     }
 
     async fn send_qr_or_message(&self, chat_id: &str, qr_data: &str, caption: &str, markup: Value) {
@@ -417,6 +421,7 @@ impl BotRuntime {
             )
             .await;
 
+        let mut send_new = false;
         let target = match data {
             "main_menu" => {
                 let (body, markup) = build_main_menu();
@@ -494,7 +499,10 @@ impl BotRuntime {
                 self.send_message(&chat_id, &msg_text, None).await;
                 Some(self.build_links_menu())
             }
-            "sys_status" => Some(self.build_status_text()),
+            "sys_status" => {
+                send_new = true;
+                Some(self.build_status_text())
+            }
             "cleanup_check" => Some(self.build_cleanup_menu()),
             "cleanup_run" => {
                 let (removed, _bytes) = cleanup_temp_files(&self.state);
@@ -591,7 +599,29 @@ impl BotRuntime {
             }
         };
         if let Some((body, markup)) = target {
-            self.edit_or_send(&chat_id, &msg, &body, markup).await;
+            if send_new {
+                // Always append status as a new message at the bottom so it stays
+                // below login alerts instead of editing an older message above them.
+                let sent = self.send_message(&chat_id, &body, Some(markup)).await;
+                if sent {
+                    let old_text = msg["text"].as_str().unwrap_or("");
+                    if is_status_message_text(old_text) {
+                        if let Some(mid) = msg["message_id"].as_i64() {
+                            let _ = self
+                                .call(
+                                    "deleteMessage",
+                                    json!({
+                                        "chat_id": chat_value(&chat_id),
+                                        "message_id": mid
+                                    }),
+                                )
+                                .await;
+                        }
+                    }
+                }
+            } else {
+                self.edit_or_send(&chat_id, &msg, &body, markup).await;
+            }
         }
     }
 
@@ -1144,6 +1174,11 @@ impl BotRuntime {
         rows.push(json!([{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]));
         (text, json!({"inline_keyboard": rows}))
     }
+}
+
+fn is_status_message_text(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("📊 Status Server") || t.starts_with("Status Server &")
 }
 
 fn progress_bar(pct: f64, width: usize) -> String {
@@ -1938,6 +1973,14 @@ mod tests {
         assert_eq!(samba_status_label("active"), "Active");
         assert_eq!(samba_status_label("not_installed"), "Not Installed");
         assert_eq!(samba_status_label("inactive"), "Stopped");
+    }
+
+    #[test]
+    fn status_message_detection_matches_rendered_and_escaped_titles() {
+        assert!(is_status_message_text("📊 Status Server & NAS\n\n🖥️ Ubuntu"));
+        assert!(is_status_message_text("Status Server &amp; NAS"));
+        assert!(!is_status_message_text("📡 NoraNAS Bot\n\nPilih menu"));
+        assert!(!is_status_message_text(""));
     }
 
     #[test]
