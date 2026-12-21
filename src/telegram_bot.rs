@@ -263,38 +263,6 @@ impl BotRuntime {
         self.send_message(chat_id, caption, Some(markup)).await;
     }
 
-    async fn edit_or_send(
-        &self,
-        chat_id: &str,
-        msg: &Value,
-        text: &str,
-        markup: Value,
-    ) {
-        let msg_id = msg["message_id"].as_i64();
-        let has_photo = msg.get("photo").is_some();
-        if !has_photo {
-            if let Some(mid) = msg_id {
-                let payload = json!({
-                    "chat_id": chat_value(chat_id),
-                    "message_id": mid,
-                    "text": text,
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": true,
-                    "reply_markup": markup
-                });
-                let res = self.call("editMessageText", payload).await;
-                if res
-                    .as_ref()
-                    .and_then(|v| v["ok"].as_bool())
-                    .unwrap_or(false)
-                {
-                    return;
-                }
-            }
-        }
-        self.send_message(chat_id, text, Some(markup)).await;
-    }
-
     async fn handle_update(&mut self, update: &Value) -> Result<(), String> {
         if let Some(msg) = update.get("message") {
             let Some(chat_id) = extract_chat_id(msg) else {
@@ -421,7 +389,6 @@ impl BotRuntime {
             )
             .await;
 
-        let mut send_new = false;
         let target = match data {
             "main_menu" => {
                 let (body, markup) = build_main_menu();
@@ -499,10 +466,7 @@ impl BotRuntime {
                 self.send_message(&chat_id, &msg_text, None).await;
                 Some(self.build_links_menu())
             }
-            "sys_status" => {
-                send_new = true;
-                Some(self.build_status_text())
-            }
+            "sys_status" => Some(self.build_status_text()),
             "cleanup_check" => Some(self.build_cleanup_menu()),
             "cleanup_run" => {
                 let (removed, _bytes) = cleanup_temp_files(&self.state);
@@ -599,28 +563,22 @@ impl BotRuntime {
             }
         };
         if let Some((body, markup)) = target {
-            if send_new {
-                // Always append status as a new message at the bottom so it stays
-                // below login alerts instead of editing an older message above them.
-                let sent = self.send_message(&chat_id, &body, Some(markup)).await;
-                if sent {
-                    let old_text = msg["text"].as_str().unwrap_or("");
-                    if is_status_message_text(old_text) {
-                        if let Some(mid) = msg["message_id"].as_i64() {
-                            let _ = self
-                                .call(
-                                    "deleteMessage",
-                                    json!({
-                                        "chat_id": chat_value(&chat_id),
-                                        "message_id": mid
-                                    }),
-                                )
-                                .await;
-                        }
-                    }
+            // Every button/menu response is posted as a new message at the bottom
+            // so it always lands below recent login alerts, then the previous
+            // menu message is removed to avoid stacking old menus.
+            let sent = self.send_message(&chat_id, &body, Some(markup)).await;
+            if sent {
+                if let Some(mid) = msg["message_id"].as_i64() {
+                    let _ = self
+                        .call(
+                            "deleteMessage",
+                            json!({
+                                "chat_id": chat_value(&chat_id),
+                                "message_id": mid
+                            }),
+                        )
+                        .await;
                 }
-            } else {
-                self.edit_or_send(&chat_id, &msg, &body, markup).await;
             }
         }
     }
@@ -1174,11 +1132,6 @@ impl BotRuntime {
         rows.push(json!([{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]));
         (text, json!({"inline_keyboard": rows}))
     }
-}
-
-fn is_status_message_text(text: &str) -> bool {
-    let t = text.trim_start();
-    t.starts_with("📊 Status Server") || t.starts_with("Status Server &")
 }
 
 fn progress_bar(pct: f64, width: usize) -> String {
@@ -1849,7 +1802,7 @@ mod tests {
             assert!(menu_str.contains(cb), "missing {}", cb);
         }
 
-        let (base, server) = mock_telegram_server(2);
+        let (base, server) = mock_telegram_server(3);
         let mut bot = test_bot(state);
         bot.api_base = base;
         bot.selected.insert("12345".to_string(), "Photos/a.jpg".to_string());
@@ -1862,9 +1815,11 @@ mod tests {
         rt.block_on(bot.handle_callback(&expiry_cb));
         let captured = server.join().unwrap();
         assert_eq!(captured[0].0, "/bottest-token/answerCallbackQuery");
-        assert_eq!(captured[1].0, "/bottest-token/editMessageText");
+        assert_eq!(captured[1].0, "/bottest-token/sendMessage");
         assert!(captured[1].1.contains("Langkah 3/3"));
         assert!(captured[1].1.contains("shr_m:24h:5"));
+        assert_eq!(captured[2].0, "/bottest-token/deleteMessage");
+        assert!(captured[2].1.contains("\"message_id\":8"));
 
         let (base2, server2) = mock_telegram_server(2);
         bot.api_base = base2;
@@ -1973,14 +1928,6 @@ mod tests {
         assert_eq!(samba_status_label("active"), "Active");
         assert_eq!(samba_status_label("not_installed"), "Not Installed");
         assert_eq!(samba_status_label("inactive"), "Stopped");
-    }
-
-    #[test]
-    fn status_message_detection_matches_rendered_and_escaped_titles() {
-        assert!(is_status_message_text("📊 Status Server & NAS\n\n🖥️ Ubuntu"));
-        assert!(is_status_message_text("Status Server &amp; NAS"));
-        assert!(!is_status_message_text("📡 NoraNAS Bot\n\nPilih menu"));
-        assert!(!is_status_message_text(""));
     }
 
     #[test]
