@@ -5,7 +5,7 @@
 
 use minijinja::value::{Kwargs, Object, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, Value};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub type TemplateEngine = Arc<Environment<'static>>;
@@ -68,18 +68,20 @@ impl Object for OsPathObj {
                     .first()
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
-                let p = Path::new(raw);
-                let ext = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| format!(".{}", e))
-                    .unwrap_or_default();
-                let stem = if ext.is_empty() {
-                    raw.to_string()
-                } else {
-                    raw[..raw.len() - ext.len()].to_string()
+                let clean = raw.replace('\\', "/");
+                let (dir_prefix, file_part) = match clean.rsplit_once('/') {
+                    Some((d, f)) => (Some(d), f),
+                    None => (None, clean.as_str()),
                 };
-                Ok(Value::from(vec![Value::from(stem), Value::from(ext)]))
+                let (stem_part, ext) = match file_part.rsplit_once('.') {
+                    Some((s, e)) if s.chars().any(|c| c != '.') => (s, format!(".{}", e)),
+                    _ => (file_part, String::new()),
+                };
+                let full_stem = match dir_prefix {
+                    Some(d) => format!("{}/{}", d, stem_part),
+                    None => stem_part.to_string(),
+                };
+                Ok(Value::from(vec![Value::from(full_stem), Value::from(ext)]))
             }
             _ => Err(Error::from(ErrorKind::UnknownMethod)),
         }
@@ -237,25 +239,30 @@ fn pycompat_method_callback(
     }
 }
 
+fn encode_path_segments(raw: &str) -> Vec<String> {
+    raw.replace('\\', "/")
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|seg| urlencoding::encode(seg).into_owned())
+        .collect()
+}
+
 /// Bridges Flask's `url_for('endpoint', ...)` calls inside all migrated Jinja2 templates.
 fn url_for_helper(endpoint: &str, kwargs: Kwargs) -> Value {
     let url = match endpoint {
         "login" => "/login".to_string(),
         "logout" => "/logout".to_string(),
         "index" | "list_files" => {
-            let clean = kwargs
+            let raw = kwargs
                 .get::<Option<String>>("req_path")
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let clean = clean.trim_matches('/');
-            if clean.is_empty() {
+            let encoded = encode_path_segments(&raw);
+            if encoded.is_empty() {
                 "/files".to_string()
             } else {
-                let encoded: Vec<String> = clean
-                    .split('/')
-                    .map(|seg| urlencoding::encode(seg).into_owned())
-                    .collect();
                 format!("/files/{}", encoded.join("/"))
             }
         }
@@ -265,20 +272,17 @@ fn url_for_helper(endpoint: &str, kwargs: Kwargs) -> Value {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            let tok_enc = urlencoding::encode(&token);
             let subpath = kwargs
                 .get::<Option<String>>("subpath")
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let clean = subpath.trim_matches('/');
-            if clean.is_empty() {
-                format!("/share/{}", token)
+            let encoded = encode_path_segments(&subpath);
+            if encoded.is_empty() {
+                format!("/share/{}", tok_enc)
             } else {
-                let encoded: Vec<String> = clean
-                    .split('/')
-                    .map(|seg| urlencoding::encode(seg).into_owned())
-                    .collect();
-                format!("/share/{}/{}", token, encoded.join("/"))
+                format!("/share/{}/{}", tok_enc, encoded.join("/"))
             }
         }
         "download_from_folder" => {
@@ -287,18 +291,14 @@ fn url_for_helper(endpoint: &str, kwargs: Kwargs) -> Value {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            let tok_enc = urlencoding::encode(&token);
             let filename = kwargs
                 .get::<Option<String>>("filename")
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let encoded: Vec<String> = filename
-                .trim_matches('/')
-                .split('/')
-                .filter(|s| !s.is_empty())
-                .map(|seg| urlencoding::encode(seg).into_owned())
-                .collect();
-            format!("/download/{}/{}", token, encoded.join("/"))
+            let encoded = encode_path_segments(&filename);
+            format!("/download/{}/{}", tok_enc, encoded.join("/"))
         }
         "zip_folder" => {
             let token = kwargs
@@ -306,20 +306,17 @@ fn url_for_helper(endpoint: &str, kwargs: Kwargs) -> Value {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            let tok_enc = urlencoding::encode(&token);
             let subpath = kwargs
                 .get::<Option<String>>("subpath")
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            let clean = subpath.trim_matches('/');
-            if clean.is_empty() {
-                format!("/zip_folder/{}", token)
+            let encoded = encode_path_segments(&subpath);
+            if encoded.is_empty() {
+                format!("/zip_folder/{}", tok_enc)
             } else {
-                let encoded: Vec<String> = clean
-                    .split('/')
-                    .map(|seg| urlencoding::encode(seg).into_owned())
-                    .collect();
-                format!("/zip_folder/{}/{}", token, encoded.join("/"))
+                format!("/zip_folder/{}/{}", tok_enc, encoded.join("/"))
             }
         }
         "settings" | "settings_dashboard" => "/settings".to_string(),
@@ -341,11 +338,20 @@ fn url_for_helper(endpoint: &str, kwargs: Kwargs) -> Value {
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            format!("/static/{}", fname.trim_start_matches('/'))
+            let encoded = encode_path_segments(&fname);
+            format!("/static/{}", encoded.join("/"))
         }
-        other => format!("/{}", other.trim_start_matches('/')),
+        other => format!("/{}", encode_path_segments(other).join("/")),
     };
-    Value::from_safe_string(url)
+    let is_safe_url = url.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b'%')
+    });
+    debug_assert!(is_safe_url, "url_for produced unsafe characters: {}", url);
+    if is_safe_url {
+        Value::from_safe_string(url)
+    } else {
+        Value::from(url)
+    }
 }
 
 /// Bridges Flask's `get_flashed_messages(with_categories=true)` using per-request `_flashes`.
@@ -372,5 +378,37 @@ fn get_flashed_messages_helper(state: &State, kwargs: Kwargs) -> Value {
             }
         }
         Value::from(msgs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minijinja::context;
+
+    #[test]
+    fn os_path_splitext_and_url_for_normalize_cleanly() {
+        let engine = build_template_engine(None);
+        let res = engine
+            .render_str(
+                "{{ os.path.splitext('dir.v1\\\\file')[0] }}|{{ os.path.splitext('dir.v1\\\\file')[1] }}|{{ os.path.splitext('.bashrc')[1] }}|{{ url_for('list_files', req_path='Docs//a b.txt') }}|{{ url_for('public_share', token='tok\"x', subpath='sub\\\\f') }}",
+                context! {},
+            )
+            .unwrap();
+        assert_eq!(
+            res,
+            "dir.v1/file|||/files/Docs/a%20b.txt|/share/tok%22x/sub/f"
+        );
+        let login_html = engine
+            .get_template("login.html")
+            .unwrap()
+            .render(context! {
+                current_year => 2026,
+                wallpaper_version => "1",
+                _flashes => Vec::<(String, String)>::new(),
+            })
+            .unwrap();
+        assert!(login_html.contains("action=\"/login\""));
+        assert!(!login_html.contains("&#x2f;login"));
     }
 }

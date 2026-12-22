@@ -131,10 +131,17 @@ pub fn sanitize_section_name(name: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '.' | '-'))
         .take(48)
         .collect();
-    if cleaned.is_empty() {
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
         "Share".to_string()
+    } else if trimmed.eq_ignore_ascii_case("global")
+        || trimmed.eq_ignore_ascii_case("printers")
+        || trimmed.eq_ignore_ascii_case("print$")
+        || trimmed.eq_ignore_ascii_case("homes")
+    {
+        format!("Share_{}", trimmed)
     } else {
-        cleaned
+        trimmed.to_string()
     }
 }
 
@@ -218,14 +225,17 @@ pub fn parse_smbstatus_connections(stdout_text: &str) -> Vec<Value> {
             let mut proto = String::new();
             for &tok in &parts[4..] {
                 if tok.starts_with("(ipv4:") || tok.starts_with("(ipv6:") {
-                    ip_tok = tok
+                    let inner = tok
                         .trim_matches(|c| c == '(' || c == ')')
-                        .replace("ipv4:", "")
-                        .replace("ipv6:", "")
-                        .split(':')
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
+                        .strip_prefix("ipv4:")
+                        .or_else(|| tok.trim_matches(|c| c == '(' || c == ')').strip_prefix("ipv6:"))
+                        .unwrap_or("");
+                    let addr_only = inner
+                        .rsplit_once(':')
+                        .map(|(addr, _port)| addr)
+                        .unwrap_or(inner)
+                        .trim_matches(|c| c == '[' || c == ']');
+                    ip_tok = addr_only.to_string();
                 } else if tok.to_uppercase().starts_with("SMB") {
                     proto = tok.to_string();
                 }
@@ -401,15 +411,21 @@ pub fn render_managed_block(db: &Database, shares: &[Share], users: &[User], bas
             sh.description.replace(['\n', '\r'], " ").trim().to_string()
         };
 
+        let clean_path = abs_path
+            .display()
+            .to_string()
+            .replace(['\n', '\r'], "");
         lines.push(format!("[{}]", sec_name));
         lines.push(format!("   comment = {}", comment));
-        lines.push(format!("   path = {}", abs_path.display()));
+        lines.push(format!("   path = {}", clean_path));
         lines.push(format!(
             "   browseable = {}",
             if sh.browseable { "yes" } else { "no" }
         ));
         lines.push("   guest ok = no".to_string());
-        if !valid_users.is_empty() {
+        if valid_users.is_empty() {
+            lines.push("   invalid users = *".to_string());
+        } else {
             lines.push(format!("   valid users = {}", valid_users.join(" ")));
         }
         lines.push("   read only = yes".to_string());
@@ -554,11 +570,17 @@ pub fn build_windows_shares_payload(
         if !crate::auth::is_safe_path(base_dir, &target) {
             continue;
         }
-        let abs_str = std::fs::canonicalize(&target)
+        let canon_str = std::fs::canonicalize(&target)
             .unwrap_or(target)
             .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .to_string();
+            .into_owned();
+        let abs_str = if let Some(rest) = canon_str.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{}", rest)
+        } else if let Some(rest) = canon_str.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            canon_str
+        };
         let (valid_u, write_u) = compute_share_smb_acl(db, sh, users);
         out.push(json!({
             "name": sanitize_section_name(&sh.name),
@@ -853,7 +875,11 @@ pub fn sync_samba_user(username: &str, password: Option<&str>, enabled: bool) ->
         }
     }
 
-    if let Some(pw) = password.filter(|p| !p.is_empty()) {
+    let pw_opt = password.map(str::trim).filter(|p| !p.is_empty());
+    if let Some(pw) = pw_opt {
+        if pw.contains('\n') || pw.contains('\r') {
+            return json!({"success": false, "message": "Samba password cannot contain newline characters."});
+        }
         if pw.chars().count() < 8 {
             return json!({"success": false, "message": "Samba password must be at least 8 characters."});
         }
@@ -866,9 +892,13 @@ pub fn sync_samba_user(username: &str, password: Option<&str>, enabled: bool) ->
     }
 
     let flag = if enabled { "-e" } else { "-d" };
-    if let Ok((rc, _, err)) = run_priv(use_sudo, "smbpasswd", &[flag, &uname], None) {
-        if rc != 0 && password.is_none() {
+    match run_priv(use_sudo, "smbpasswd", &[flag, &uname], None) {
+        Ok((0, _, _)) => {}
+        Ok((_, _, err)) => {
             return json!({"success": false, "message": format!("Failed to update Samba status: {}", err.trim())});
+        }
+        Err(e) => {
+            return json!({"success": false, "message": e});
         }
     }
 
@@ -894,7 +924,11 @@ pub fn remove_samba_user(username: &str) -> Value {
     if !is_linux_host() || !which_bin("smbpasswd") {
         return json!({"success": false, "message": "Samba not available on this host."});
     }
-    let use_sudo = !is_root_user() && has_passwordless_sudo();
+    let is_root = is_root_user();
+    let use_sudo = !is_root && has_passwordless_sudo();
+    if !is_root && !use_sudo {
+        return json!({"success": false, "message": "Insufficient privileges to remove Samba user."});
+    }
     match run_priv(use_sudo, "smbpasswd", &["-x", &uname], None) {
         Ok((0, _, _)) => json!({"success": true, "message": format!("Samba user '{}' removed.", uname)}),
         Ok((_, _, err)) => json!({"success": false, "message": err.trim()}),

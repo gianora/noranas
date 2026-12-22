@@ -526,9 +526,13 @@
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.left = "-1000px";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
+    ta.focus();
     ta.select();
+    ta.setSelectionRange(0, ta.value.length);
     let ok = false;
     try {
       ok = document.execCommand("copy");

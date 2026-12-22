@@ -8,7 +8,7 @@ use crate::auth::is_safe_path;
 use crate::routes::files_routes::{format_bytes, has_hidden_segment, is_allowed_extension};
 use crate::routes::links_routes::{
     compute_share_status, compute_upload_status, fmt_unix, load_share_links, load_upload_links,
-    save_share_links, save_upload_links, ShareLinkRecord, UploadLinkRecord,
+    with_share_links_mut, with_upload_links_mut, ShareLinkRecord, UploadLinkRecord,
 };
 use crate::AppState;
 use chrono::Local;
@@ -91,6 +91,9 @@ pub async fn run_bot_loop(state: AppState) {
             continue;
         }
         if bot.webhook_cleared_for.as_deref() != Some(bot.token.as_str()) {
+            bot.offset = 0;
+            bot.browse.clear();
+            bot.selected.clear();
             let _ = bot
                 .call("deleteWebhook", json!({"drop_pending_updates": false}))
                 .await;
@@ -341,16 +344,22 @@ impl BotRuntime {
                 self.send_message(chat_id, &body, Some(markup)).await;
             }
             "/seturl" => {
-                if parts.len() < 2
-                    || !(parts[1].starts_with("http://") || parts[1].starts_with("https://"))
-                {
+                let raw_url = parts.get(1).copied().unwrap_or("").trim();
+                let url_host = raw_url
+                    .strip_prefix("http://")
+                    .or_else(|| raw_url.strip_prefix("https://"))
+                    .and_then(|rest| rest.split(['/', '?', '#']).next())
+                    .unwrap_or("");
+                let valid_url = !url_host.is_empty()
+                    && !raw_url.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '\''));
+                if !valid_url {
                     let body = format!(
                         "⚠️ Format: <code>/seturl https://domain-anda.com</code>\nURL saat ini: <code>{}</code>",
                         html_escape(&base_url(&self.state))
                     );
                     self.send_message(chat_id, &body, None).await;
                 } else {
-                    let new_url = parts[1].trim().trim_end_matches('/');
+                    let new_url = raw_url.trim_end_matches('/');
                     let _ = self.state.db.set_setting("public_base_url", new_url);
                     let body = format!(
                         "✅ Public Base URL diperbarui menjadi:\n<code>{}</code>",
@@ -417,30 +426,47 @@ impl BotRuntime {
                 Some(self.build_browser_menu(&chat_id, "share", &cwd, page))
             }
             "br_up" => {
-                let st = self.browse.get(&chat_id).cloned();
-                let mode = st.as_ref().map(|s| s.mode.clone()).unwrap_or_else(|| "upload".into());
-                let cur = st.map(|s| s.cwd).unwrap_or_default();
-                let parent = cur
-                    .rsplit_once('/')
-                    .map(|(p, _)| p.to_string())
-                    .unwrap_or_default();
-                Some(self.build_browser_menu(&chat_id, &mode, &parent, 0))
+                if let Some(st) = self.browse.get(&chat_id).cloned() {
+                    let parent = st
+                        .cwd
+                        .rsplit_once('/')
+                        .map(|(p, _)| p.to_string())
+                        .unwrap_or_default();
+                    Some(self.build_browser_menu(&chat_id, &st.mode, &parent, 0))
+                } else {
+                    Some(build_main_menu())
+                }
             }
             "br_pick_dir" => {
-                let st = self.browse.get(&chat_id).cloned();
-                let mode = st.as_ref().map(|s| s.mode.clone()).unwrap_or_else(|| "upload".into());
-                let cwd = st.map(|s| s.cwd).unwrap_or_default();
-                self.selected.insert(chat_id.clone(), cwd.clone());
-                Some(build_expiry_menu(&cwd, &mode))
+                if let Some(st) = self.browse.get(&chat_id).cloned() {
+                    self.selected.insert(chat_id.clone(), st.cwd.clone());
+                    Some(build_expiry_menu(&st.cwd, &st.mode))
+                } else {
+                    Some(build_main_menu())
+                }
             }
             "br_noop" => None,
             "links_menu" => Some(self.build_links_menu()),
             "reset_all_confirm" => Some(self.build_reset_confirm()),
             "reset_all_exec" => {
-                let u_total = load_upload_links(&self.state).len();
-                let s_total = load_share_links(&self.state).len();
-                save_upload_links(&self.state, &HashMap::new());
-                save_share_links(&self.state, &HashMap::new());
+                let u_total = with_upload_links_mut(&self.state, |links| {
+                    let n = links.len();
+                    if n > 0 {
+                        links.clear();
+                        (true, n)
+                    } else {
+                        (false, 0)
+                    }
+                });
+                let s_total = with_share_links_mut(&self.state, |links| {
+                    let n = links.len();
+                    if n > 0 {
+                        links.clear();
+                        (true, n)
+                    } else {
+                        (false, 0)
+                    }
+                });
                 let msg_text = format!(
                     "🗑️ <b>Semua link berhasil di-reset!</b>\nDimatikan: <b>{}</b> upload link &amp; <b>{}</b> share link (termasuk Unlimited).",
                     u_total, s_total
@@ -449,16 +475,18 @@ impl BotRuntime {
                 Some(self.build_links_menu())
             }
             "purge_links" => {
-                let mut uploads = load_upload_links(&self.state);
-                let before_u = uploads.len();
-                uploads.retain(|_, v| compute_upload_status(v) == "active");
-                let removed_u = before_u.saturating_sub(uploads.len());
-                save_upload_links(&self.state, &uploads);
-                let mut shares = load_share_links(&self.state);
-                let before_s = shares.len();
-                shares.retain(|_, v| compute_share_status(v) == "active");
-                let removed_s = before_s.saturating_sub(shares.len());
-                save_share_links(&self.state, &shares);
+                let removed_u = with_upload_links_mut(&self.state, |uploads| {
+                    let before_u = uploads.len();
+                    uploads.retain(|_, v| compute_upload_status(v) == "active");
+                    let removed = before_u.saturating_sub(uploads.len());
+                    (removed > 0, removed)
+                });
+                let removed_s = with_share_links_mut(&self.state, |shares| {
+                    let before_s = shares.len();
+                    shares.retain(|_, v| compute_share_status(v) == "active");
+                    let removed = before_s.saturating_sub(shares.len());
+                    (removed > 0, removed)
+                });
                 let msg_text = format!(
                     "🧹 Dibersihkan: <b>{}</b> upload link &amp; <b>{}</b> share link yang sudah expired/terpakai.",
                     removed_u, removed_s
@@ -480,22 +508,24 @@ impl BotRuntime {
             other => {
                 if let Some(rest) = other.strip_prefix("br_pg:") {
                     let pg = rest.parse::<usize>().unwrap_or(0);
-                    let st = self.browse.get(&chat_id).cloned();
-                    let mode = st.as_ref().map(|s| s.mode.clone()).unwrap_or_else(|| "upload".into());
-                    let cwd = st.map(|s| s.cwd).unwrap_or_default();
-                    Some(self.build_browser_menu(&chat_id, &mode, &cwd, pg))
+                    if let Some(st) = self.browse.get(&chat_id).cloned() {
+                        Some(self.build_browser_menu(&chat_id, &st.mode, &st.cwd, pg))
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(rest) = other.strip_prefix("br_cd:") {
                     let idx = rest.parse::<usize>().unwrap_or(usize::MAX);
-                    let st = self.browse.get(&chat_id).cloned();
-                    let mode = st.as_ref().map(|s| s.mode.clone()).unwrap_or_else(|| "upload".into());
-                    let cwd = st
-                        .as_ref()
-                        .and_then(|s| s.entries.get(idx))
-                        .filter(|e| e.is_dir)
-                        .map(|e| e.rel_path.clone())
-                        .or_else(|| st.as_ref().map(|s| s.cwd.clone()))
-                        .unwrap_or_default();
-                    Some(self.build_browser_menu(&chat_id, &mode, &cwd, 0))
+                    if let Some(st) = self.browse.get(&chat_id).cloned() {
+                        let cwd = st
+                            .entries
+                            .get(idx)
+                            .filter(|e| e.is_dir)
+                            .map(|e| e.rel_path.clone())
+                            .unwrap_or(st.cwd);
+                        Some(self.build_browser_menu(&chat_id, &st.mode, &cwd, 0))
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(rest) = other.strip_prefix("br_pick_file:") {
                     let idx = rest.parse::<usize>().unwrap_or(usize::MAX);
                     let rel = self
@@ -513,32 +543,49 @@ impl BotRuntime {
                 } else if let Some(rest) = other.strip_prefix("upl_f:") {
                     let idx = rest.parse::<usize>().unwrap_or(usize::MAX);
                     let folders = get_bot_upload_folders(&self.state, 15);
-                    let rel = folders.get(idx).cloned().unwrap_or_default();
-                    self.selected.insert(chat_id.clone(), rel.clone());
-                    Some(build_expiry_menu(&rel, "upload"))
+                    if let Some(rel) = folders.get(idx).cloned() {
+                        self.selected.insert(chat_id.clone(), rel.clone());
+                        Some(build_expiry_menu(&rel, "upload"))
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(dur) = other.strip_prefix("upl_e:") {
-                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
-                    self.send_upload_link_result(&chat_id, &rel, dur).await;
-                    None
+                    if let Some(rel) = self.selected.get(&chat_id).cloned() {
+                        self.send_upload_link_result(&chat_id, &rel, dur).await;
+                        None
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(dur) = other.strip_prefix("shr_e:") {
-                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
-                    Some(build_max_downloads_menu(&rel, dur))
+                    if let Some(rel) = self.selected.get(&chat_id).cloned() {
+                        Some(build_max_downloads_menu(&rel, dur))
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(rest) = other.strip_prefix("shr_m:") {
                     let (dur, max_dl) = rest
                         .split_once(':')
                         .map(|(d, m)| (d, m.parse::<i64>().unwrap_or(0).max(0)))
                         .unwrap_or(("24h", 0));
-                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
-                    self.send_share_link_result(&chat_id, &rel, dur, max_dl)
-                        .await;
-                    None
+                    if let Some(rel) = self.selected.get(&chat_id).cloned() {
+                        self.send_share_link_result(&chat_id, &rel, dur, max_dl)
+                            .await;
+                        None
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if other == "shr_exp_back" {
-                    let rel = self.selected.get(&chat_id).cloned().unwrap_or_default();
-                    Some(build_expiry_menu(&rel, "share"))
+                    if let Some(rel) = self.selected.get(&chat_id).cloned() {
+                        Some(build_expiry_menu(&rel, "share"))
+                    } else {
+                        Some(build_main_menu())
+                    }
                 } else if let Some(tok) = other.strip_prefix("rev_u:") {
-                    let mut links = load_upload_links(&self.state);
-                    if links.remove(tok).is_some() {
-                        save_upload_links(&self.state, &links);
+                    let removed = with_upload_links_mut(&self.state, |links| {
+                        let ok = links.remove(tok).is_some();
+                        (ok, ok)
+                    });
+                    if removed {
                         let msg_text = format!(
                             "🚫 Upload Link <code>{}</code> berhasil dimatikan (revoked).",
                             html_escape(tok)
@@ -547,9 +594,11 @@ impl BotRuntime {
                     }
                     Some(self.build_links_menu())
                 } else if let Some(tok) = other.strip_prefix("rev_s:") {
-                    let mut links = load_share_links(&self.state);
-                    if links.remove(tok).is_some() {
-                        save_share_links(&self.state, &links);
+                    let removed = with_share_links_mut(&self.state, |links| {
+                        let ok = links.remove(tok).is_some();
+                        (ok, ok)
+                    });
+                    if removed {
                         let msg_text = format!(
                             "🚫 Share Link <code>{}</code> berhasil dimatikan (revoked).",
                             html_escape(tok)
@@ -694,20 +743,21 @@ impl BotRuntime {
             return;
         }
         let token = new_link_token();
-        let mut links = load_upload_links(&self.state);
-        links.insert(
-            token.clone(),
-            UploadLinkRecord {
-                target_folder: clean_rel.clone(),
-                created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                expires_at,
-                password_hash: String::new(),
-                disabled: false,
-                used: false,
-                created_by: "telegram".to_string(),
-            },
-        );
-        save_upload_links(&self.state, &links);
+        with_upload_links_mut(&self.state, |links| {
+            links.insert(
+                token.clone(),
+                UploadLinkRecord {
+                    target_folder: clean_rel.clone(),
+                    created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    expires_at,
+                    password_hash: String::new(),
+                    disabled: false,
+                    used: false,
+                    created_by: "telegram".to_string(),
+                },
+            );
+            (true, ())
+        });
         let _ = self.state.db.log_audit_event(
             "LINK_CREATE",
             "telegram",
@@ -732,7 +782,7 @@ impl BotRuntime {
             html_escape(&display_folder),
             html_escape(&dur_label),
             html_escape(&exp_display),
-            full_url
+            html_escape(&full_url)
         );
         let markup = json!({
             "inline_keyboard": [
@@ -781,22 +831,23 @@ impl BotRuntime {
         }
         let is_dir = target_abs.is_dir();
         let token = new_link_token();
-        let mut links = load_share_links(&self.state);
-        links.insert(
-            token.clone(),
-            ShareLinkRecord {
-                rel_path: clean_rel.clone(),
-                is_dir,
-                created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                expires_at,
-                password_hash: String::new(),
-                disabled: false,
-                max_downloads: max_downloads.max(0),
-                downloads: 0,
-                created_by: "telegram".to_string(),
-            },
-        );
-        save_share_links(&self.state, &links);
+        with_share_links_mut(&self.state, |links| {
+            links.insert(
+                token.clone(),
+                ShareLinkRecord {
+                    rel_path: clean_rel.clone(),
+                    is_dir,
+                    created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    expires_at,
+                    password_hash: String::new(),
+                    disabled: false,
+                    max_downloads: max_downloads.max(0),
+                    downloads: 0,
+                    created_by: "telegram".to_string(),
+                },
+            );
+            (true, ())
+        });
         let _ = self.state.db.log_audit_event(
             "LINK_CREATE",
             "telegram",
@@ -828,7 +879,7 @@ impl BotRuntime {
             html_escape(&dur_label),
             html_escape(&exp_display),
             max_label,
-            full_url
+            html_escape(&full_url)
         );
         let markup = json!({
             "inline_keyboard": [
@@ -989,7 +1040,16 @@ impl BotRuntime {
         if disk_lines.is_empty() {
             // Fallback for environments where no physical disk is reported.
             let disks = sysinfo::Disks::new_with_refreshed_list();
-            let target = std::fs::canonicalize(&base_dir).unwrap_or(base_dir.clone());
+            let canon = std::fs::canonicalize(&base_dir).unwrap_or(base_dir.clone());
+            let canon_str = canon.to_string_lossy();
+            let target_str = if let Some(rest) = canon_str.strip_prefix(r"\\?\UNC\") {
+                format!(r"\\{}", rest)
+            } else if let Some(rest) = canon_str.strip_prefix(r"\\?\") {
+                rest.to_string()
+            } else {
+                canon_str.into_owned()
+            };
+            let target = Path::new(&target_str);
             let mut best: Option<(u64, u64)> = None;
             let mut best_len = 0usize;
             for d in disks.list() {
@@ -1145,7 +1205,10 @@ fn progress_bar(pct: f64, width: usize) -> String {
 }
 
 fn gb_to_bytes(gb: f64) -> u64 {
-    (gb.max(0.0) * 1024.0 * 1024.0 * 1024.0).round() as u64
+    if !gb.is_finite() || gb <= 0.0 {
+        return 0;
+    }
+    (gb * 1024.0 * 1024.0 * 1024.0).round() as u64
 }
 
 fn fmt_uptime_id(secs: u64) -> String {
@@ -1401,6 +1464,14 @@ fn get_bot_dir_entries(state: &AppState, rel_path: &str, include_files: bool) ->
                 continue;
             }
             let full = entry.path();
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_symlink() {
+                    continue;
+                }
+            }
+            if !is_safe_path(&base_dir, &full) {
+                continue;
+            }
             let item_rel = if clean_rel.is_empty() {
                 name.clone()
             } else {
@@ -1467,10 +1538,16 @@ fn scan_temp_uploads(state: &AppState) -> (usize, u64) {
     fn walk(path: &Path, count: &mut usize, total: &mut u64) {
         if let Ok(rd) = std::fs::read_dir(path) {
             for e in rd.flatten() {
+                let Ok(ft) = e.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
                 let p = e.path();
-                if p.is_dir() {
+                if ft.is_dir() {
                     walk(&p, count, total);
-                } else if p.is_file() {
+                } else if ft.is_file() {
                     *count += 1;
                     *total += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
                 }
@@ -1516,6 +1593,7 @@ mod tests {
     use crate::db::Database;
     use crate::disks::DiskMigrationManager;
     use crate::routes::files_routes::ThumbnailCache;
+    use crate::routes::links_routes::{save_share_links, save_upload_links};
     use crate::routes::portal_routes::TelemetryMonitor;
     use crate::telegram::OtpStore;
     use crate::templates::build_template_engine;

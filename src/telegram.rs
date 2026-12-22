@@ -28,8 +28,10 @@ pub struct OtpStore {
 impl OtpStore {
     /// Generate a 6-digit OTP for `client_ip`, enforcing a 30s per-IP cooldown.
     pub fn generate(&self, client_ip: &str) -> Result<String, u64> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
+        guard.0.retain(|_, rec| now <= rec.expires_at);
+        guard.1.retain(|_, last| now.duration_since(*last) < Duration::from_secs(30));
         if let Some(last) = guard.1.get(client_ip) {
             let elapsed = now.duration_since(*last);
             if elapsed < Duration::from_secs(30) {
@@ -53,7 +55,7 @@ impl OtpStore {
 
     /// Verify a 6-digit OTP in constant time; invalidates after 5 failed attempts or expiry.
     pub fn verify(&self, client_ip: &str, provided: &str) -> Result<(), &'static str> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let Some(rec) = guard.0.get_mut(client_ip) else {
             return Err("OTP not requested or session expired.");
@@ -111,13 +113,20 @@ pub async fn send_telegram_html(db: &Database, message_html: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 pub fn notify_login_async(db: Database, status_label: String, client_ip: String, user_agent: String) {
     tokio::spawn(async move {
+        let ua_short: String = user_agent.chars().take(120).collect();
         let msg = format!(
             "<b>NoraNAS Login Alert</b>\nStatus: {}\nIP: <code>{}</code>\nDevice: <code>{}</code>",
-            status_label,
-            client_ip,
-            user_agent.chars().take(120).collect::<String>()
+            escape_html(&status_label),
+            escape_html(&client_ip),
+            escape_html(&ua_short)
         );
         let _ = send_telegram_html(&db, &msg).await;
     });

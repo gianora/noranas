@@ -9,7 +9,7 @@ use minijinja::context;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use sysinfo::{Disks, Networks, ProcessesToUpdate, System, ThreadKind};
@@ -275,21 +275,31 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+pub(crate) fn normalize_match_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{}", rest))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
 fn find_disk_usage_for_path(disks: &Disks, target: &Path) -> (f64, f64, f64, f64) {
-    let target_canon = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let target_canon =
+        normalize_match_path(&std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()));
     let mut best_len = 0usize;
     let mut best: Option<(u64, u64)> = None;
 
     for d in disks.list() {
-        let mp = d.mount_point();
-        if target_canon.starts_with(mp) || best.is_none() {
-            let mp_len = mp.as_os_str().len();
-            if target_canon.starts_with(mp) && mp_len >= best_len {
-                best_len = mp_len;
-                best = Some((d.total_space(), d.available_space()));
-            } else if best.is_none() {
-                best = Some((d.total_space(), d.available_space()));
-            }
+        let mp = normalize_match_path(d.mount_point());
+        let mp_len = mp.as_os_str().len();
+        if target_canon.starts_with(&mp) && mp_len >= best_len {
+            best_len = mp_len;
+            best = Some((d.total_space(), d.available_space()));
+        } else if best.is_none() {
+            best = Some((d.total_space(), d.available_space()));
         }
     }
 
@@ -411,7 +421,7 @@ pub async fn portal_home(State(state): State<AppState>, headers: HeaderMap) -> R
         "depts_total": all_depts.len(),
         "shares_total": shares_total,
         "samba_shares": samba_shares,
-        "active_links": 0,
+        "active_links": crate::routes::links_routes::count_active_links(&state),
         "trash_count": trash_count,
         "tg_enabled": tg_enabled,
         "server_port": server_port,
@@ -556,7 +566,7 @@ pub async fn api_nas_telemetry(
                 "uptime": fmt_uptime(System::uptime()),
                 "samba": samba_info,
                 "telegram_enabled": tg_enabled,
-                "active_links": 0,
+                "active_links": crate::routes::links_routes::count_active_links(&state),
                 "trash_count": count_trash_items(&base_dir),
             },
             "power": power_info,
@@ -897,6 +907,11 @@ pub async fn api_nas_network_details(
         .db
         .get_setting("public_base_url", "")
         .unwrap_or_default();
+    let smb_clients: Vec<Value> = Vec::new();
+    let smb_available = matches!(
+        crate::samba::get_samba_quick_status().as_str(),
+        "active" | "windows"
+    ) || !smb_clients.is_empty();
 
     (
         StatusCode::OK,
@@ -908,7 +923,8 @@ pub async fn api_nas_network_details(
             "vpn_ip": "",
             "public_url": public_base,
             "interfaces": interfaces,
-            "smb_clients": [],
+            "smb_available": smb_available,
+            "smb_clients": smb_clients,
             "updated_at": Local::now().format("%H:%M:%S").to_string(),
         })),
     )
@@ -1275,31 +1291,45 @@ pub async fn api_nas_storage_top_folders(
         );
     }
 
-    let mut folders: Vec<(u64, Value)> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&base_dir) {
-        for entry in rd.flatten().take(40) {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
+    let out = tokio::task::spawn_blocking(move || {
+        let mut folders: Vec<(u64, Value)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&base_dir) {
+            for entry in rd
+                .flatten()
+                .filter(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        return false;
+                    }
+                    entry
+                        .file_type()
+                        .map(|ft| !ft.is_symlink() && ft.is_dir())
+                        .unwrap_or(false)
+                })
+                .take(40)
+            {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let (sz, _, _) = bounded_dir_size(&entry.path(), 15_000);
+                folders.push((
+                    sz,
+                    json!({
+                        "name": name,
+                        "path": entry.path().to_string_lossy(),
+                        "bytes": sz,
+                        "size_label": crate::routes::files_routes::format_bytes(sz),
+                    }),
+                ));
             }
-            let Ok(ft) = entry.file_type() else { continue };
-            if !ft.is_dir() {
-                continue;
-            }
-            let (sz, _, _) = bounded_dir_size(&entry.path(), 15_000);
-            folders.push((
-                sz,
-                json!({
-                    "name": name,
-                    "path": entry.path().to_string_lossy(),
-                    "bytes": sz,
-                    "size_label": crate::routes::files_routes::format_bytes(sz),
-                }),
-            ));
         }
-    }
-    folders.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let out: Vec<Value> = folders.into_iter().take(12).map(|(_, v)| v).collect();
+        folders.sort_by_key(|a| std::cmp::Reverse(a.0));
+        folders
+            .into_iter()
+            .take(12)
+            .map(|(_, v)| v)
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .unwrap_or_default();
 
     (
         StatusCode::OK,

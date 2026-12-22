@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use subtle::ConstantTimeEq;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -28,7 +29,8 @@ use crate::auth::{
     verify_password,
 };
 use crate::routes::files_routes::{
-    add_path_to_zip, format_bytes, has_hidden_segment, is_allowed_extension, stream_file_response,
+    add_path_to_zip, check_share_quota, format_bytes, has_hidden_segment, is_allowed_extension,
+    rename_with_cross_device_fallback, stream_file_response, write_bytes_atomic, MAX_UPLOAD_BYTES,
 };
 use crate::AppState;
 
@@ -136,30 +138,111 @@ fn upload_links_path(state: &AppState) -> PathBuf {
     links_dir(state).join("rush_upload_links.json")
 }
 
-pub(crate) fn load_share_links(state: &AppState) -> HashMap<String, ShareLinkRecord> {
+static SHARE_LINKS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static UPLOAD_LINKS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn load_share_links_unlocked(state: &AppState) -> HashMap<String, ShareLinkRecord> {
     std::fs::read_to_string(share_links_path(state))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-pub(crate) fn save_share_links(state: &AppState, map: &HashMap<String, ShareLinkRecord>) {
+fn save_share_links_unlocked(state: &AppState, map: &HashMap<String, ShareLinkRecord>) {
     if let Ok(txt) = serde_json::to_string_pretty(map) {
-        let _ = std::fs::write(share_links_path(state), txt);
+        let _ = write_bytes_atomic(&share_links_path(state), txt.as_bytes());
     }
 }
 
-pub(crate) fn load_upload_links(state: &AppState) -> HashMap<String, UploadLinkRecord> {
+fn load_upload_links_unlocked(state: &AppState) -> HashMap<String, UploadLinkRecord> {
     std::fs::read_to_string(upload_links_path(state))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-pub(crate) fn save_upload_links(state: &AppState, map: &HashMap<String, UploadLinkRecord>) {
+fn save_upload_links_unlocked(state: &AppState, map: &HashMap<String, UploadLinkRecord>) {
     if let Ok(txt) = serde_json::to_string_pretty(map) {
-        let _ = std::fs::write(upload_links_path(state), txt);
+        let _ = write_bytes_atomic(&upload_links_path(state), txt.as_bytes());
     }
+}
+
+pub(crate) fn load_share_links(state: &AppState) -> HashMap<String, ShareLinkRecord> {
+    let _g = SHARE_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    load_share_links_unlocked(state)
+}
+
+#[cfg(test)]
+pub(crate) fn save_share_links(state: &AppState, map: &HashMap<String, ShareLinkRecord>) {
+    let _g = SHARE_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    save_share_links_unlocked(state, map);
+}
+
+pub(crate) fn load_upload_links(state: &AppState) -> HashMap<String, UploadLinkRecord> {
+    let _g = UPLOAD_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    load_upload_links_unlocked(state)
+}
+
+#[cfg(test)]
+pub(crate) fn save_upload_links(state: &AppState, map: &HashMap<String, UploadLinkRecord>) {
+    let _g = UPLOAD_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    save_upload_links_unlocked(state, map);
+}
+
+pub(crate) fn with_share_links_mut<R>(
+    state: &AppState,
+    f: impl FnOnce(&mut HashMap<String, ShareLinkRecord>) -> (bool, R),
+) -> R {
+    let _g = SHARE_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut map = load_share_links_unlocked(state);
+    let (dirty, res) = f(&mut map);
+    if dirty {
+        save_share_links_unlocked(state, &map);
+    }
+    res
+}
+
+pub(crate) fn with_upload_links_mut<R>(
+    state: &AppState,
+    f: impl FnOnce(&mut HashMap<String, UploadLinkRecord>) -> (bool, R),
+) -> R {
+    let _g = UPLOAD_LINKS_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut map = load_upload_links_unlocked(state);
+    let (dirty, res) = f(&mut map);
+    if dirty {
+        save_upload_links_unlocked(state, &map);
+    }
+    res
+}
+
+pub(crate) fn count_active_links(state: &AppState) -> usize {
+    let share_active = load_share_links(state)
+        .values()
+        .filter(|r| compute_share_status(r) == "active")
+        .count();
+    let upload_active = load_upload_links(state)
+        .values()
+        .filter(|r| compute_upload_status(r) == "active")
+        .count();
+    share_active + upload_active
 }
 
 pub fn sync_links_after_move(state: &AppState, old_rel: &str, new_rel: &str) {
@@ -170,45 +253,43 @@ pub fn sync_links_after_move(state: &AppState, old_rel: &str, new_rel: &str) {
     }
 
     let old_prefix = format!("{}/", old_rel);
-    let mut shares = load_share_links(state);
-    let mut shares_changed = false;
-    for rec in shares.values_mut() {
-        let rel = rec.rel_path.trim_matches('/').to_string();
-        let updated = if rel == old_rel {
-            Some(new_rel.to_string())
-        } else if let Some(rest) = rel.strip_prefix(&old_prefix) {
-            Some(format!("{}/{}", new_rel, rest))
-        } else {
-            None
-        };
-        if let Some(v) = updated {
-            rec.rel_path = v;
-            shares_changed = true;
+    with_share_links_mut(state, |shares| {
+        let mut shares_changed = false;
+        for rec in shares.values_mut() {
+            let rel = rec.rel_path.trim_matches('/').to_string();
+            let updated = if rel == old_rel {
+                Some(new_rel.to_string())
+            } else if let Some(rest) = rel.strip_prefix(&old_prefix) {
+                Some(format!("{}/{}", new_rel, rest))
+            } else {
+                None
+            };
+            if let Some(v) = updated {
+                rec.rel_path = v;
+                shares_changed = true;
+            }
         }
-    }
-    if shares_changed {
-        save_share_links(state, &shares);
-    }
+        (shares_changed, ())
+    });
 
-    let mut uploads = load_upload_links(state);
-    let mut uploads_changed = false;
-    for rec in uploads.values_mut() {
-        let target = rec.target_folder.trim_matches('/').to_string();
-        let updated = if target == old_rel {
-            Some(new_rel.to_string())
-        } else if let Some(rest) = target.strip_prefix(&old_prefix) {
-            Some(format!("{}/{}", new_rel, rest))
-        } else {
-            None
-        };
-        if let Some(v) = updated {
-            rec.target_folder = v;
-            uploads_changed = true;
+    with_upload_links_mut(state, |uploads| {
+        let mut uploads_changed = false;
+        for rec in uploads.values_mut() {
+            let target = rec.target_folder.trim_matches('/').to_string();
+            let updated = if target == old_rel {
+                Some(new_rel.to_string())
+            } else if let Some(rest) = target.strip_prefix(&old_prefix) {
+                Some(format!("{}/{}", new_rel, rest))
+            } else {
+                None
+            };
+            if let Some(v) = updated {
+                rec.target_folder = v;
+                uploads_changed = true;
+            }
         }
-    }
-    if uploads_changed {
-        save_upload_links(state, &uploads);
-    }
+        (uploads_changed, ())
+    });
 }
 
 pub(crate) fn now_unix() -> i64 {
@@ -344,6 +425,11 @@ pub async fn generate_share_link(
         .file_path
         .or(payload.path)
         .unwrap_or_default()
+        .replace("&#x2f;", "/")
+        .replace("&#x2F;", "/")
+        .replace("&#47;", "/")
+        .replace("&#x5c;", "\\")
+        .replace("&amp;", "&")
         .replace('\\', "/")
         .trim_matches('/')
         .to_string();
@@ -384,26 +470,6 @@ pub async fn generate_share_link(
         }
     }
 
-    let mut links = load_share_links(&state);
-    let update_tok = payload.update_token.unwrap_or_default().trim().to_string();
-    let force_new = payload.force_new.unwrap_or(false);
-    let token = if !force_new && !update_tok.is_empty() {
-        if let Some(existing) = links.get(&update_tok) {
-            if is_admin_user(&user) || existing.created_by == user.username {
-                update_tok
-            } else {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({"success": false, "message": "You cannot modify another user's share link."})),
-                );
-            }
-        } else {
-            Uuid::new_v4().simple().to_string()[..16].to_string()
-        }
-    } else {
-        Uuid::new_v4().simple().to_string()[..16].to_string()
-    };
-
     let pw_raw = payload.password.unwrap_or_default();
     let pw_trim = pw_raw.trim();
     if !pw_trim.is_empty() {
@@ -420,6 +486,8 @@ pub async fn generate_share_link(
         hash_password(&pw_raw)
     };
 
+    let update_tok = payload.update_token.unwrap_or_default().trim().to_string();
+    let force_new = payload.force_new.unwrap_or(false);
     let rec = ShareLinkRecord {
         rel_path: rel.clone(),
         is_dir: abs.is_dir(),
@@ -432,8 +500,32 @@ pub async fn generate_share_link(
         created_by: user.username.clone(),
     };
 
-    links.insert(token.clone(), rec);
-    save_share_links(&state, &links);
+    let token = match with_share_links_mut(&state, |links| {
+        let tok = if !force_new && !update_tok.is_empty() {
+            if let Some(existing) = links.get(&update_tok) {
+                if is_admin_user(&user) || existing.created_by == user.username {
+                    update_tok.clone()
+                } else {
+                    return (
+                        false,
+                        Err((
+                            StatusCode::FORBIDDEN,
+                            Json(json!({"success": false, "message": "You cannot modify another user's share link."})),
+                        )),
+                    );
+                }
+            } else {
+                Uuid::new_v4().simple().to_string()[..16].to_string()
+            }
+        } else {
+            Uuid::new_v4().simple().to_string()[..16].to_string()
+        };
+        links.insert(tok.clone(), rec);
+        (true, Ok(tok))
+    }) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
 
     let url = format!("{}/share/{}", origin_base(&state, &headers), token);
     let _ = state.db.log_audit_event(
@@ -536,26 +628,6 @@ pub async fn generate_upload_link(
         payload.expiry_hours.or(payload.duration_hours),
     );
 
-    let mut links = load_upload_links(&state);
-    let update_tok = payload.update_token.unwrap_or_default().trim().to_string();
-    let force_new = payload.force_new.unwrap_or(false);
-    let token = if !force_new && !update_tok.is_empty() {
-        if let Some(existing) = links.get(&update_tok) {
-            if is_admin_user(&user) || existing.created_by == user.username {
-                update_tok
-            } else {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({"success": false, "message": "You cannot modify another user's upload link."})),
-                );
-            }
-        } else {
-            Uuid::new_v4().simple().to_string()[..16].to_string()
-        }
-    } else {
-        Uuid::new_v4().simple().to_string()[..16].to_string()
-    };
-
     let pw_raw = payload.password.unwrap_or_default();
     let pw_trim = pw_raw.trim();
     if !pw_trim.is_empty() {
@@ -572,6 +644,8 @@ pub async fn generate_upload_link(
         hash_password(&pw_raw)
     };
 
+    let update_tok = payload.update_token.unwrap_or_default().trim().to_string();
+    let force_new = payload.force_new.unwrap_or(false);
     let rec = UploadLinkRecord {
         target_folder: folder.clone(),
         created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
@@ -582,8 +656,32 @@ pub async fn generate_upload_link(
         created_by: user.username.clone(),
     };
 
-    links.insert(token.clone(), rec);
-    save_upload_links(&state, &links);
+    let token = match with_upload_links_mut(&state, |links| {
+        let tok = if !force_new && !update_tok.is_empty() {
+            if let Some(existing) = links.get(&update_tok) {
+                if is_admin_user(&user) || existing.created_by == user.username {
+                    update_tok.clone()
+                } else {
+                    return (
+                        false,
+                        Err((
+                            StatusCode::FORBIDDEN,
+                            Json(json!({"success": false, "message": "You cannot modify another user's upload link."})),
+                        )),
+                    );
+                }
+            } else {
+                Uuid::new_v4().simple().to_string()[..16].to_string()
+            }
+        } else {
+            Uuid::new_v4().simple().to_string()[..16].to_string()
+        };
+        links.insert(tok.clone(), rec);
+        (true, Ok(tok))
+    }) {
+        Ok(t) => t,
+        Err(resp) => return resp,
+    };
 
     let url = format!("{}/upload_request/{}", origin_base(&state, &headers), token);
     let _ = state.db.log_audit_event(
@@ -615,6 +713,7 @@ pub async fn generate_upload_link(
 #[derive(Debug, Deserialize, Default)]
 pub struct LinkPasswordForm {
     pub password: Option<String>,
+    pub link_password: Option<String>,
 }
 
 pub async fn share_view_root(
@@ -690,7 +789,11 @@ async fn handle_share_view(
     if !rec.password_hash.is_empty()
         && !has_valid_link_unlock(&headers, &state.secret_key, "share", &token, &rec.password_hash)
     {
-        let rate_key = format!("share:{}:{}", token, peer.ip());
+        let rate_key = format!(
+            "share:{}:{}",
+            token,
+            crate::routes::auth_routes::extract_client_ip(&headers, peer)
+        );
         if let Err(retry) = state.rate_limiter.check("link_pw", &rate_key) {
             let msg = format!("Too many failed password attempts. Please wait {} seconds.", retry);
             return render_tpl(
@@ -705,7 +808,9 @@ async fn handle_share_view(
                 },
             );
         }
-        let provided = form.and_then(|f| f.password).unwrap_or_default();
+        let provided = form
+            .and_then(|f| f.password.or(f.link_password))
+            .unwrap_or_default();
         if provided.is_empty() {
             return render_tpl(
                 &state,
@@ -817,6 +922,10 @@ async fn handle_share_view(
             if name.starts_with('.') {
                 continue;
             }
+            let Ok(ft) = de.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
             let Ok(meta) = de.metadata() else { continue };
             let rel_in_share = if clean_sub.is_empty() {
                 name.clone()
@@ -890,8 +999,8 @@ async fn handle_download_shared(
     filename: Option<String>,
     headers: HeaderMap,
 ) -> Response {
-    let mut links = load_share_links(&state);
-    let Some(rec) = links.get_mut(&token) else {
+    let links = load_share_links(&state);
+    let Some(rec) = links.get(&token) else {
         return (StatusCode::NOT_FOUND, "Link not found.").into_response();
     };
     if compute_share_status(rec) != "active" {
@@ -925,8 +1034,17 @@ async fn handle_download_shared(
         return (StatusCode::NOT_FOUND, "File not found.").into_response();
     }
 
-    rec.downloads += 1;
-    save_share_links(&state, &links);
+    let claimed = with_share_links_mut(&state, |map| match map.get_mut(&token) {
+        Some(r) if compute_share_status(r) == "active" => {
+            r.downloads += 1;
+            (true, Ok(()))
+        }
+        Some(_) => (false, Err((StatusCode::GONE, "Link expired or disabled."))),
+        None => (false, Err((StatusCode::NOT_FOUND, "Link not found."))),
+    });
+    if let Err((code, msg)) = claimed {
+        return (code, msg).into_response();
+    }
 
     let ext = target_abs
         .extension()
@@ -976,6 +1094,9 @@ async fn handle_zip_shared(
     let base_dir = state.effective_storage_dir();
     let root_abs = base_dir.join(&rec.rel_path);
     let clean_sub = subpath.replace('\\', "/").trim_matches('/').to_string();
+    if !clean_sub.is_empty() && has_hidden_segment(&clean_sub) {
+        return (StatusCode::FORBIDDEN, "Access denied.").into_response();
+    }
     let target_abs = if clean_sub.is_empty() {
         root_abs.clone()
     } else {
@@ -1008,12 +1129,16 @@ async fn handle_zip_shared(
 
     match zipped {
         Ok(Ok(bytes)) => {
-            let mut links = load_share_links(&state);
-            if let Some(rec) = links.get_mut(&token) {
-                if compute_share_status(rec) == "active" {
-                    rec.downloads += 1;
-                    save_share_links(&state, &links);
+            let claimed = with_share_links_mut(&state, |map| match map.get_mut(&token) {
+                Some(r) if compute_share_status(r) == "active" => {
+                    r.downloads += 1;
+                    (true, Ok(()))
                 }
+                Some(_) => (false, Err((StatusCode::GONE, "Link expired or disabled."))),
+                None => (false, Err((StatusCode::NOT_FOUND, "Link not found."))),
+            });
+            if let Err((code, msg)) = claimed {
+                return (code, msg).into_response();
             }
             let mut resp = Response::new(Body::from(bytes));
             resp.headers_mut()
@@ -1074,7 +1199,11 @@ pub async fn upload_request_view(
     if !rec.password_hash.is_empty()
         && !has_valid_link_unlock(&headers, &state.secret_key, "upload", &token, &rec.password_hash)
     {
-        let rate_key = format!("upload:{}:{}", token, peer.ip());
+        let rate_key = format!(
+            "upload:{}:{}",
+            token,
+            crate::routes::auth_routes::extract_client_ip(&headers, peer)
+        );
         if let Err(retry) = state.rate_limiter.check("link_pw", &rate_key) {
             let msg = format!("Too many failed password attempts. Please wait {} seconds.", retry);
             return render_tpl(
@@ -1089,7 +1218,9 @@ pub async fn upload_request_view(
                 },
             );
         }
-        let provided = form.and_then(|f| f.0.password).unwrap_or_default();
+        let provided = form
+            .and_then(|f| f.0.password.or(f.0.link_password))
+            .unwrap_or_default();
         if provided.is_empty() {
             return render_tpl(
                 &state,
@@ -1154,7 +1285,7 @@ pub async fn upload_request_chunk(
     AxumPath(token): AxumPath<String>,
     mut multipart: Multipart,
 ) -> (StatusCode, Json<Value>) {
-    let mut links = load_upload_links(&state);
+    let links = load_upload_links(&state);
     let Some(rec) = links.get(&token).cloned() else {
         return (
             StatusCode::NOT_FOUND,
@@ -1178,6 +1309,7 @@ pub async fn upload_request_chunk(
     let mut raw_upload_id = String::new();
     let mut chunk_index: usize = 0;
     let mut total_chunks: usize = 1;
+    let mut bad_chunk_num = false;
     let mut is_last_file = false;
     let mut chunk_bytes: Option<Vec<u8>> = None;
 
@@ -1188,8 +1320,22 @@ pub async fn upload_request_chunk(
                 let result: Result<(), String> = match name.as_str() {
                     "filename" => field.text().await.map(|v| raw_filename = v).map_err(|e| e.to_string()),
                     "upload_id" => field.text().await.map(|v| raw_upload_id = v).map_err(|e| e.to_string()),
-                    "chunk_index" => field.text().await.map(|v| chunk_index = v.parse().unwrap_or(0)).map_err(|e| e.to_string()),
-                    "total_chunks" => field.text().await.map(|v| total_chunks = v.parse().unwrap_or(1)).map_err(|e| e.to_string()),
+                    "chunk_index" => field
+                        .text()
+                        .await
+                        .map(|v| match v.trim().parse::<usize>() {
+                            Ok(n) => chunk_index = n,
+                            Err(_) => bad_chunk_num = true,
+                        })
+                        .map_err(|e| e.to_string()),
+                    "total_chunks" => field
+                        .text()
+                        .await
+                        .map(|v| match v.trim().parse::<usize>() {
+                            Ok(n) => total_chunks = n,
+                            Err(_) => bad_chunk_num = true,
+                        })
+                        .map_err(|e| e.to_string()),
                     "is_last_file" => field.text().await.map(|v| is_last_file = v == "1").map_err(|e| e.to_string()),
                     "file" => {
                         if raw_filename.is_empty() {
@@ -1225,6 +1371,13 @@ pub async fn upload_request_chunk(
                 );
             }
         }
+    }
+
+    if bad_chunk_num {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"success": false, "message": "Invalid chunk index or total_chunks."})),
+        );
     }
 
     let Some(bytes) = chunk_bytes else {
@@ -1306,34 +1459,121 @@ pub async fn upload_request_chunk(
         );
     }
 
-    match tokio::fs::File::create(&final_path).await {
+    let mut total_size = 0u64;
+    for i in 0..total_chunks {
+        let p = tmp_dir.join(format!("{}.part", i));
+        let Ok(meta) = std::fs::metadata(&p) else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"success": false, "message": format!("Incomplete upload: missing chunk {}.", i)})),
+            );
+        };
+        total_size = total_size.saturating_add(meta.len());
+    }
+    if total_size > MAX_UPLOAD_BYTES {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"success": false, "message": "File exceeds maximum allowed size."})),
+        );
+    }
+    if let Err(msg) = check_share_quota(&state, &rec.target_folder, total_size) {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"success": false, "message": msg})),
+        );
+    }
+
+    // Assemble chunks to a staged temp file first so single-use links can be claimed atomically.
+    let staged_path = tmp_dir.join("assembled.tmp");
+    match tokio::fs::File::create(&staged_path).await {
         Ok(mut out) => {
             for i in 0..total_chunks {
-                if let Ok(mut part) = tokio::fs::File::open(tmp_dir.join(format!("{}.part", i))).await {
-                    let _ = tokio::io::copy(&mut part, &mut out).await;
+                let p = tmp_dir.join(format!("{}.part", i));
+                match tokio::fs::File::open(&p).await {
+                    Ok(mut part) => {
+                        if let Err(e) = tokio::io::copy(&mut part, &mut out).await {
+                            drop(out);
+                            let _ = std::fs::remove_dir_all(&tmp_dir);
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({"success": false, "message": e.to_string()})),
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        drop(out);
+                        let _ = std::fs::remove_dir_all(&tmp_dir);
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"success": false, "message": e.to_string()})),
+                        );
+                    }
                 }
             }
-            let _ = out.flush().await;
-            let _ = std::fs::remove_dir_all(&tmp_dir);
-            if is_last_file {
-                if let Some(entry) = links.get_mut(&token) {
-                    entry.used = true;
-                    save_upload_links(&state, &links);
-                }
+            if let Err(e) = out.flush().await {
+                drop(out);
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"success": false, "message": e.to_string()})),
+                );
             }
-            (
-                StatusCode::OK,
-                Json(json!({"success": true, "message": format!("File '{}' uploaded successfully.", fname)})),
-            )
         }
         Err(e) => {
             let _ = std::fs::remove_dir_all(&tmp_dir);
-            (
+            return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"success": false, "message": e.to_string()})),
-            )
+            );
         }
     }
+
+    // Atomically verify link is still active (and claim single-use if `is_last_file`) before writing final_path.
+    let claim_res = with_upload_links_mut(&state, |map| match map.get_mut(&token) {
+        Some(entry) if compute_upload_status(entry) == "active" => {
+            if is_last_file {
+                entry.used = true;
+                (true, Ok(true))
+            } else {
+                (false, Ok(false))
+            }
+        }
+        Some(_) => (false, Err((StatusCode::GONE, "Upload link expired or disabled."))),
+        None => (false, Err((StatusCode::NOT_FOUND, "Upload link not found."))),
+    });
+    let claimed_used = match claim_res {
+        Ok(claimed) => claimed,
+        Err((code, msg)) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return (code, Json(json!({"success": false, "message": msg})));
+        }
+    };
+
+    let move_res = rename_with_cross_device_fallback(&staged_path, &final_path);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    if let Err(e) = move_res {
+        if claimed_used {
+            with_upload_links_mut(&state, |map| {
+                if let Some(entry) = map.get_mut(&token) {
+                    entry.used = false;
+                    (true, ())
+                } else {
+                    (false, ())
+                }
+            });
+        }
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"success": false, "message": e.to_string()})),
+        );
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({"success": true, "message": format!("File '{}' uploaded successfully.", fname)})),
+    )
 }
 
 // =============================================================================
@@ -1465,32 +1705,44 @@ pub async fn api_links_toggle(
     let kind = resolve_link_kind(&payload);
     let token = payload.token.unwrap_or_default();
     if kind == "upload" {
-        let mut map = load_upload_links(&state);
+        return with_upload_links_mut(&state, |map| {
+            let Some(rec) = map.get_mut(&token) else {
+                return (
+                    false,
+                    (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+                );
+            };
+            if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
+                return (
+                    false,
+                    (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+                );
+            }
+            rec.disabled = !rec.disabled;
+            let msg = if rec.disabled { "Link disabled." } else { "Link enabled." };
+            let st = compute_upload_status(rec);
+            (true, (StatusCode::OK, Json(json!({"success": true, "status": st, "message": msg}))))
+        });
+    }
+
+    with_share_links_mut(&state, |map| {
         let Some(rec) = map.get_mut(&token) else {
-            return (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})));
+            return (
+                false,
+                (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+            );
         };
         if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-            return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
+            return (
+                false,
+                (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+            );
         }
         rec.disabled = !rec.disabled;
         let msg = if rec.disabled { "Link disabled." } else { "Link enabled." };
-        let st = compute_upload_status(rec);
-        save_upload_links(&state, &map);
-        return (StatusCode::OK, Json(json!({"success": true, "status": st, "message": msg})));
-    }
-
-    let mut map = load_share_links(&state);
-    let Some(rec) = map.get_mut(&token) else {
-        return (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})));
-    };
-    if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-        return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
-    }
-    rec.disabled = !rec.disabled;
-    let msg = if rec.disabled { "Link disabled." } else { "Link enabled." };
-    let st = compute_share_status(rec);
-    save_share_links(&state, &map);
-    (StatusCode::OK, Json(json!({"success": true, "status": st, "message": msg})))
+        let st = compute_share_status(rec);
+        (true, (StatusCode::OK, Json(json!({"success": true, "status": st, "message": msg}))))
+    })
 }
 
 fn compute_extended_expiry(cur_ts: i64, payload: &LinkActionPayload) -> Result<i64, &'static str> {
@@ -1542,45 +1794,69 @@ pub async fn api_links_extend(
     };
 
     if kind == "upload" {
-        let mut map = load_upload_links(&state);
+        return with_upload_links_mut(&state, |map| {
+            let Some(rec) = map.get_mut(&token) else {
+                return (
+                    false,
+                    (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+                );
+            };
+            if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
+                return (
+                    false,
+                    (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+                );
+            }
+            match compute_extended_expiry(rec.expires_at, &payload) {
+                Ok(raw_ts) => {
+                    let new_ts = clamp_for_user(raw_ts);
+                    rec.expires_at = new_ts;
+                    let exp_val = expiry_json_val(new_ts);
+                    (
+                        true,
+                        (StatusCode::OK, Json(json!({"success": true, "expiry": exp_val, "expires_at": exp_val}))),
+                    )
+                }
+                Err(m) => (
+                    false,
+                    (StatusCode::BAD_REQUEST, Json(json!({"success": false, "message": m}))),
+                ),
+            }
+        });
+    }
+
+    with_share_links_mut(&state, |map| {
         let Some(rec) = map.get_mut(&token) else {
-            return (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})));
+            return (
+                false,
+                (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+            );
         };
         if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-            return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
+            return (
+                false,
+                (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+            );
         }
         match compute_extended_expiry(rec.expires_at, &payload) {
             Ok(raw_ts) => {
                 let new_ts = clamp_for_user(raw_ts);
                 rec.expires_at = new_ts;
+                if rec.max_downloads > 0 && rec.downloads >= rec.max_downloads {
+                    rec.downloads = 0;
+                }
                 let exp_val = expiry_json_val(new_ts);
-                save_upload_links(&state, &map);
-                return (StatusCode::OK, Json(json!({"success": true, "expiry": exp_val, "expires_at": exp_val})));
+                (
+                    true,
+                    (StatusCode::OK, Json(json!({"success": true, "expiry": exp_val, "expires_at": exp_val}))),
+                )
             }
-            Err(m) => return (StatusCode::BAD_REQUEST, Json(json!({"success": false, "message": m}))),
+            Err(m) => (
+                false,
+                (StatusCode::BAD_REQUEST, Json(json!({"success": false, "message": m}))),
+            ),
         }
-    }
-
-    let mut map = load_share_links(&state);
-    let Some(rec) = map.get_mut(&token) else {
-        return (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})));
-    };
-    if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-        return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
-    }
-    match compute_extended_expiry(rec.expires_at, &payload) {
-        Ok(raw_ts) => {
-            let new_ts = clamp_for_user(raw_ts);
-            rec.expires_at = new_ts;
-            if rec.max_downloads > 0 && rec.downloads >= rec.max_downloads {
-                rec.downloads = 0;
-            }
-            let exp_val = expiry_json_val(new_ts);
-            save_share_links(&state, &map);
-            (StatusCode::OK, Json(json!({"success": true, "expiry": exp_val, "expires_at": exp_val})))
-        }
-        Err(m) => (StatusCode::BAD_REQUEST, Json(json!({"success": false, "message": m}))),
-    }
+    })
 }
 
 pub async fn api_links_delete(
@@ -1600,28 +1876,48 @@ pub async fn api_links_delete(
     let token = payload.token.unwrap_or_default();
 
     if kind == "upload" {
-        let mut map = load_upload_links(&state);
-        if let Some(rec) = map.get(&token) {
-            if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-                return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
+        return with_upload_links_mut(&state, |map| {
+            if let Some(rec) = map.get(&token) {
+                if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
+                    return (
+                        false,
+                        (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+                    );
+                }
+                map.remove(&token);
+                (
+                    true,
+                    (StatusCode::OK, Json(json!({"success": true, "message": "Link deleted."}))),
+                )
+            } else {
+                (
+                    false,
+                    (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+                )
             }
-            map.remove(&token);
-            save_upload_links(&state, &map);
-            return (StatusCode::OK, Json(json!({"success": true, "message": "Link deleted."})));
-        }
-        return (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})));
+        });
     }
 
-    let mut map = load_share_links(&state);
-    if let Some(rec) = map.get(&token) {
-        if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
-            return (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."})));
+    with_share_links_mut(&state, |map| {
+        if let Some(rec) = map.get(&token) {
+            if !is_admin_user(&user) && !rec.created_by.eq_ignore_ascii_case(&user.username) {
+                return (
+                    false,
+                    (StatusCode::FORBIDDEN, Json(json!({"success": false, "message": "Access denied."}))),
+                );
+            }
+            map.remove(&token);
+            (
+                true,
+                (StatusCode::OK, Json(json!({"success": true, "message": "Link deleted."}))),
+            )
+        } else {
+            (
+                false,
+                (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."}))),
+            )
         }
-        map.remove(&token);
-        save_share_links(&state, &map);
-        return (StatusCode::OK, Json(json!({"success": true, "message": "Link deleted."})));
-    }
-    (StatusCode::NOT_FOUND, Json(json!({"success": false, "message": "Link not found."})))
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1648,48 +1944,68 @@ pub async fn api_links_bulk(
             Json(json!({"success": false, "message": "Administrator access required."})),
         );
     }
-    let action = payload.action.unwrap_or_else(|| "purge_expired".into());
+    let action = payload
+        .action
+        .unwrap_or_else(|| "purge_expired".into())
+        .trim()
+        .to_lowercase();
     let mut count = 0usize;
     match action.as_str() {
-        "purge_expired" | "delete_expired" => {
-            let mut sl = load_share_links(&state);
-            let before = sl.len();
-            sl.retain(|_, v| compute_share_status(v) != "expired");
-            count += before - sl.len();
-            save_share_links(&state, &sl);
+        "purge_expired" | "delete_expired" | "clear_expired" => {
+            count += with_share_links_mut(&state, |sl| {
+                let before = sl.len();
+                sl.retain(|_, v| compute_share_status(v) != "expired");
+                let diff = before - sl.len();
+                (diff > 0, diff)
+            });
 
-            let mut ul = load_upload_links(&state);
-            let before_u = ul.len();
-            ul.retain(|_, v| !matches!(compute_upload_status(v), "expired" | "used"));
-            count += before_u - ul.len();
-            save_upload_links(&state, &ul);
+            count += with_upload_links_mut(&state, |ul| {
+                let before_u = ul.len();
+                ul.retain(|_, v| !matches!(compute_upload_status(v), "expired" | "used"));
+                let diff = before_u - ul.len();
+                (diff > 0, diff)
+            });
         }
         "disable_all" => {
-            let mut sl = load_share_links(&state);
-            for v in sl.values_mut() {
-                if !v.disabled {
-                    v.disabled = true;
-                    count += 1;
+            count += with_share_links_mut(&state, |sl| {
+                let mut c = 0usize;
+                for v in sl.values_mut() {
+                    if !v.disabled {
+                        v.disabled = true;
+                        c += 1;
+                    }
                 }
-            }
-            save_share_links(&state, &sl);
-            let mut ul = load_upload_links(&state);
-            for v in ul.values_mut() {
-                if !v.disabled {
-                    v.disabled = true;
-                    count += 1;
+                (c > 0, c)
+            });
+            count += with_upload_links_mut(&state, |ul| {
+                let mut c = 0usize;
+                for v in ul.values_mut() {
+                    if !v.disabled {
+                        v.disabled = true;
+                        c += 1;
+                    }
                 }
-            }
-            save_upload_links(&state, &ul);
+                (c > 0, c)
+            });
         }
-        "delete_all" => {
-            let sl = load_share_links(&state);
-            let ul = load_upload_links(&state);
-            count = sl.len() + ul.len();
-            save_share_links(&state, &HashMap::new());
-            save_upload_links(&state, &HashMap::new());
+        "delete_all" | "reset_all" => {
+            count += with_share_links_mut(&state, |sl| {
+                let n = sl.len();
+                sl.clear();
+                (n > 0, n)
+            });
+            count += with_upload_links_mut(&state, |ul| {
+                let n = ul.len();
+                ul.clear();
+                (n > 0, n)
+            });
         }
-        _ => {}
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"success": false, "message": "Invalid bulk link action."})),
+            );
+        }
     }
     (
         StatusCode::OK,

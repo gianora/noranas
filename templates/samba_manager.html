@@ -15,7 +15,7 @@
                 <span class="font-bold uppercase tracking-wider text-slate-300 text-[11px]"><i class="bi bi-hdd-network text-amber-400 mr-1.5"></i>Samba Service</span>
                 <span id="smbStatusPill" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/10 text-slate-300">Checking</span>
             </div>
-            <div id="smbVersionText" class="text-xs font-mono text-slate-300 truncate">{{ os_name }} host</div>
+            <div id="smbVersionText" class="text-xs font-mono text-slate-300 truncate">{{ os_name|default('Host') }} host</div>
             <div class="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
                 <button type="button" onclick="controlSamba('start')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30">Start</button>
                 <button type="button" onclick="controlSamba('reload')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30">Reload</button>
@@ -242,7 +242,23 @@
 <script>
 let _smbState = { env: {}, shares: [], users: [], managed_preview: '', live_smb_conf: '', root_folders: [] };
 let _cfgViewMode = 'managed';
-const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const escJsAttr = s => esc(String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/</g, '\\x3c'));
+async function parseJsonSafe(r) {
+    try {
+        return await r.json();
+    } catch (_) {
+        return { success: false, message: `Server returned HTTP ${r.status}.` };
+    }
+}
 
 window.setCfgViewMode = function(mode) {
     _cfgViewMode = mode;
@@ -283,8 +299,8 @@ window.switchSmbTab = function(tab) {
 async function loadSambaState() {
     try {
         const r = await fetch('/api/samba/state?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success) {
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success) {
             portalPopup('Failed to Load Samba State', d.message || 'Could not inspect Samba environment.', true);
             return;
         }
@@ -423,14 +439,14 @@ function renderSambaShares() {
                         ${s.read_only ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">RO</span>' : ''}
                         ${s.recycle_bin ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300">Recycle</span>' : ''}
                     </div>
-                    <button type="button" onclick="copyText('/${esc(s.path)}', 'Share path copied!')" class="font-mono text-[11px] text-slate-400 hover:text-sky-300 mt-1 inline-flex items-center gap-1.5 transition-colors text-left cursor-pointer" title="Click to copy share path">
+                    <button type="button" onclick="copyText('/${escJsAttr(s.path)}', 'Share path copied!')" class="font-mono text-[11px] text-slate-400 hover:text-sky-300 mt-1 inline-flex items-center gap-1.5 transition-colors text-left cursor-pointer" title="Click to copy share path">
                         <span>Path: /${esc(s.path)}</span>
                         <i class="bi bi-clipboard text-[10px] opacity-70"></i>
                     </button>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                     <button type="button" onclick="openSmbShareModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10"><i class="bi bi-pencil mr-1"></i>Edit</button>
-                    ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeSmbShare(${s.id}, '${esc(s.name)}')" class="px-2 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share"><i class="bi bi-trash"></i></button>`}
+                    ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeSmbShare(${s.id}, '${escJsAttr(s.name)}')" class="px-2 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share"><i class="bi bi-trash"></i></button>`}
                 </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5">
@@ -439,10 +455,10 @@ function renderSambaShares() {
             </div>
             ${s.enable_samba ? `
             <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/5 text-[11px]">
-                <button type="button" onclick="copyText('${esc(s.unc_windows).replace(/\\/g, '\\\\')}', 'Windows UNC path copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy Windows Explorer path">
+                <button type="button" onclick="copyText('${escJsAttr(s.unc_windows)}', 'Windows UNC path copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy Windows Explorer path">
                     <i class="bi bi-windows text-sky-400 mr-1"></i>${esc(s.unc_windows)}
                 </button>
-                <button type="button" onclick="copyText('${esc(s.unc_macos)}', 'macOS SMB URL copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy macOS Finder URL">
+                <button type="button" onclick="copyText('${escJsAttr(s.unc_macos)}', 'macOS SMB URL copied!')" class="px-2 py-1 rounded-lg bg-black/35 hover:bg-white/10 text-slate-300 border border-white/10 font-mono truncate max-w-full" title="Copy macOS Finder URL">
                     <i class="bi bi-apple text-slate-300 mr-1"></i>${esc(s.unc_macos)}
                 </button>
             </div>` : ''}
@@ -512,7 +528,7 @@ function renderSambaUsers() {
             ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300">Active</span>'
             : '<span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300">Inactive</span>';
         const rmBtn = u.in_samba
-            ? `<button type="button" onclick="removeSambaAccount('${esc(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove SMB account"><i class="bi bi-person-x"></i></button>`
+            ? `<button type="button" onclick="removeSambaAccount('${escJsAttr(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove SMB account"><i class="bi bi-person-x"></i></button>`
             : '';
         return `
         <div class="px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-wrap items-center justify-between gap-2">
@@ -523,7 +539,7 @@ function renderSambaUsers() {
                 ${activePill}
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" onclick="openSmbSyncModal('${esc(u.username)}', ${u.is_active ? 'true' : 'false'})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600/80 hover:bg-teal-500 text-white transition-colors">
+                <button type="button" onclick="openSmbSyncModal('${escJsAttr(u.username)}', ${u.is_active ? 'true' : 'false'})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600/80 hover:bg-teal-500 text-white transition-colors">
                     <i class="bi bi-key mr-1"></i>${u.in_samba ? 'Update Password' : 'Sync to Samba'}
                 </button>
                 ${rmBtn}
@@ -574,13 +590,14 @@ window.validateSmbConfig = async function() {
     showPortalLoading('Validating SMB Configuration...', 'Checking managed share definitions and syntax. Please wait...');
     try {
         const r = await fetch('/api/samba/validate', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        const d = await r.json();
-        hidePortalLoading(!!d.success);
-        const summaryMsg = d.success
-            ? (d.output || 'SMB configuration syntax is valid.')
-            : (d.output || 'Invalid SMB configuration.');
-        if (d.success) showPortalToast('SMB validation passed!');
-        portalPopup(d.success ? 'Validation Passed!' : 'Validation Failed', summaryMsg, !d.success);
+        const d = await parseJsonSafe(r);
+        const ok = r.ok && !!d.success;
+        hidePortalLoading(ok);
+        const summaryMsg = ok
+            ? (d.output || d.message || 'SMB configuration syntax is valid.')
+            : (d.output || d.message || 'Invalid SMB configuration.');
+        if (ok) showPortalToast('SMB validation passed!');
+        portalPopup(ok ? 'Validation Passed!' : 'Validation Failed', summaryMsg, !ok);
     } catch (err) {
         hidePortalLoading(false);
         portalPopup('Network Error', 'Could not reach server.', true);
@@ -638,8 +655,8 @@ window.applySmbConfigAction = async function() {
     );
     try {
         const r = await fetch('/api/samba/apply', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadSambaState();
             hideSmbBusy(true);
             showPortalToast(isWin ? 'Windows SMB & Firewall applied!' : 'Samba configuration applied!');
@@ -678,11 +695,12 @@ window.controlSamba = async function(action) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action })
         });
-        const d = await r.json();
+        const d = await parseJsonSafe(r);
+        const ok = r.ok && !!d.success;
         await loadSambaState();
-        hideSmbBusy(!!d.success);
-        if (d.success) showPortalToast(`SMB service ${action} completed!`);
-        portalPopup(d.success ? 'Service Updated!' : 'Service Action Failed', d.message || 'Done.', !d.success);
+        hideSmbBusy(ok);
+        if (ok) showPortalToast(`SMB service ${action} completed!`);
+        portalPopup(ok ? 'Service Updated!' : 'Service Action Failed', d.message || 'Done.', !ok);
     } catch (err) {
         hideSmbBusy(false);
         portalPopup('Network Error', 'Could not reach server.', true);
@@ -697,8 +715,8 @@ async function loadSmbDiskTargets() {
     if (!sel) return;
     try {
         const r = await fetch('/api/nas/disks?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success || !Array.isArray(d.targets)) return;
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success || !Array.isArray(d.targets)) return;
         _smbDiskTargets = d.targets;
         _smbHostDisks = d.disks || [];
         sel.innerHTML = d.targets.map(t => `<option value="${esc(t.id)}" class="bg-slate-900">${esc(t.label)}</option>`).join('');
@@ -838,8 +856,8 @@ document.getElementById('smbShareForm').addEventListener('submit', async (e) => 
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const pd = await pr.json();
-            if (!pd.success) {
+            const pd = await parseJsonSafe(pr);
+            if (!pr.ok || !pd.success) {
                 setFormSubmitBusy(formEl, false);
                 portalPopup('Cannot Create Share', pd.message || 'Share validation failed.', true);
                 return;
@@ -871,8 +889,8 @@ document.getElementById('smbShareForm').addEventListener('submit', async (e) => 
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             closeSmbShareModal();
             await loadSambaState();
             await loadSmbDiskTargets();
@@ -923,8 +941,8 @@ window.removeSmbShare = async function(id, name) {
     showPortalLoading(`Removing Share "${name}"...`, 'Removing share mapping and updating SMB configuration. Please wait...');
     try {
         const r = await fetch(`/api/shares/${id}`, { method: 'DELETE', credentials: 'same-origin' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadSambaState();
             hidePortalLoading(true);
             const isWin = !!(_smbState.env && _smbState.env.is_windows);
@@ -981,8 +999,8 @@ document.getElementById('smbSyncForm').addEventListener('submit', async (e) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username, password, enabled })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadSambaState();
             hideSmbBusy(true);
             showPortalToast(`SMB account @${username} synced!`);
@@ -1017,8 +1035,8 @@ window.removeSambaAccount = async function(username) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadSambaState();
             hideSmbBusy(true);
             showPortalToast(`SMB login @${username} removed.`);

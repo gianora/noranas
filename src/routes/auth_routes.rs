@@ -34,7 +34,7 @@ pub struct LoginForm {
     pub otp: Option<String>,
 }
 
-fn extract_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
+pub(crate) fn extract_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
     // Only trust X-Forwarded-For when arriving from a local reverse proxy (loopback)
     // or when explicitly enabled via NORANAS_TRUST_PROXY=1; prevents rate-limit bypass!
     let trust_proxy = peer.ip().is_loopback()
@@ -49,6 +49,12 @@ fn extract_client_ip(headers: &HeaderMap, peer: SocketAddr) -> String {
         }
     }
     peer.ip().to_string()
+}
+
+fn escape_telegram_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn sanitize_next_url(raw: Option<&str>) -> String {
@@ -365,7 +371,7 @@ pub async fn toggle_edit_mode(
     }
 
     let action = payload.action.unwrap_or_default();
-    let client_ip = peer.ip().to_string();
+    let client_ip = extract_client_ip(&headers, peer);
     match action.as_str() {
         "activate" => {
             if let Err(retry) = state.rate_limiter.check("edit_pin", &client_ip) {
@@ -471,11 +477,13 @@ pub async fn request_telegram_otp(
         .get(USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("Unknown Browser");
+    let ua_safe = escape_telegram_html(&ua.chars().take(100).collect::<String>());
+    let ip_safe = escape_telegram_html(&client_ip);
     let msg = format!(
         "<b>NoraNAS Login OTP</b>\nCode: <code>{}</code>\nValid for 5 minutes.\nIP: <code>{}</code>\nDevice: <code>{}</code>",
         code,
-        client_ip,
-        ua.chars().take(100).collect::<String>()
+        ip_safe,
+        ua_safe
     );
 
     if crate::telegram::send_telegram_html(&state.db, &msg).await {

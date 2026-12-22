@@ -11,7 +11,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::{Form, Json};
-use chrono::{DateTime, Datelike, Local};
+use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeZone};
 use image::codecs::jpeg::JpegEncoder;
 use image::ImageReader;
 use minijinja::context;
@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Cursor, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
@@ -37,7 +37,7 @@ use crate::db::User;
 use crate::routes::portal_routes::wallpaper_context;
 use crate::AppState;
 
-const MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GB cap per file/extraction
+pub(crate) const MAX_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GB cap per file/extraction
 const THUMB_CACHE_MAX: usize = 120;
 
 // =============================================================================
@@ -207,7 +207,42 @@ pub struct TrashEntry {
     pub is_dir: bool,
 }
 
-fn load_trash_index(base_dir: &Path) -> Vec<TrashEntry> {
+static TRASH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn with_trash_lock<R>(f: impl FnOnce() -> R) -> R {
+    let lock = TRASH_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let tmp_path = parent.join(format!(".{}.{}.tmp", fname, Uuid::new_v4().simple()));
+    {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        let _ = f.sync_all();
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn load_trash_index_unlocked(base_dir: &Path) -> Vec<TrashEntry> {
     let idx_path = base_dir.join(".trash").join("index.json");
     std::fs::read_to_string(idx_path)
         .ok()
@@ -215,13 +250,157 @@ fn load_trash_index(base_dir: &Path) -> Vec<TrashEntry> {
         .unwrap_or_default()
 }
 
-fn save_trash_index(base_dir: &Path, items: &[TrashEntry]) {
+fn save_trash_index_unlocked(base_dir: &Path, items: &[TrashEntry]) {
     let trash_dir = base_dir.join(".trash");
     let _ = std::fs::create_dir_all(&trash_dir);
     let idx_path = trash_dir.join("index.json");
     if let Ok(json) = serde_json::to_string_pretty(items) {
-        let _ = std::fs::write(idx_path, json);
+        let _ = write_bytes_atomic(&idx_path, json.as_bytes());
     }
+}
+
+fn load_trash_index(base_dir: &Path) -> Vec<TrashEntry> {
+    with_trash_lock(|| load_trash_index_unlocked(base_dir))
+}
+
+pub(crate) fn purge_expired_trash(base_dir: &Path, max_age_days: i64) -> usize {
+    let trash_dir = base_dir.join(".trash");
+    if !trash_dir.is_dir() {
+        return 0;
+    }
+    let cutoff = Local::now() - chrono::Duration::days(max_age_days.max(1));
+    let snapshot = with_trash_lock(|| load_trash_index_unlocked(base_dir));
+    let mut removed_ids = HashSet::new();
+    for it in snapshot {
+        let Ok(ndt) = NaiveDateTime::parse_from_str(it.deleted_at.trim(), "%Y-%m-%d %H:%M:%S")
+        else {
+            continue;
+        };
+        let Some(dt) = Local.from_local_datetime(&ndt).earliest() else {
+            continue;
+        };
+        if dt > cutoff {
+            continue;
+        }
+        let stored_abs = trash_dir.join(&it.stored_name);
+        let ok = if is_safe_path(&trash_dir, &stored_abs) && stored_abs.exists() {
+            if stored_abs.is_dir() {
+                std::fs::remove_dir_all(&stored_abs).is_ok()
+            } else {
+                std::fs::remove_file(&stored_abs).is_ok()
+            }
+        } else {
+            true
+        };
+        if ok {
+            removed_ids.insert(it.id);
+        }
+    }
+    if removed_ids.is_empty() {
+        return 0;
+    }
+    let count = removed_ids.len();
+    with_trash_lock(|| {
+        let cur = load_trash_index_unlocked(base_dir);
+        let remaining: Vec<TrashEntry> = cur
+            .into_iter()
+            .filter(|it| !removed_ids.contains(&it.id))
+            .collect();
+        save_trash_index_unlocked(base_dir, &remaining);
+    });
+    count
+}
+
+fn calc_share_used_bytes(path: &Path, is_root: bool) -> u64 {
+    if !path.is_dir() {
+        return 0;
+    }
+    let mut total = 0u64;
+    let mut stack = vec![(path.to_path_buf(), true)];
+    let mut visited = 0usize;
+    while let Some((d, top)) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.flatten() {
+                visited += 1;
+                if visited > 100_000 {
+                    return total;
+                }
+                if top && is_root {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name == ".trash" || name == ".upload_temp" || name == ".noranas" {
+                        continue;
+                    }
+                }
+                if let Ok(ft) = e.file_type() {
+                    if ft.is_symlink() {
+                        continue;
+                    }
+                    if ft.is_dir() {
+                        stack.push((e.path(), false));
+                    } else if ft.is_file() {
+                        if let Ok(m) = e.metadata() {
+                            total = total.saturating_add(m.len());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+pub(crate) fn check_share_quota(
+    state: &AppState,
+    rel_dir: &str,
+    incoming_bytes: u64,
+) -> Result<(), String> {
+    let clean_target = clean_rel_path(rel_dir).to_lowercase();
+    let shares = state.db.list_shares().unwrap_or_default();
+    let base_dir = state.effective_storage_dir();
+    let gb = 1024.0 * 1024.0 * 1024.0;
+
+    for sh in shares {
+        if sh.quota_gb <= 0.0 || !sh.quota_gb.is_finite() {
+            continue;
+        }
+        let s_rel = clean_rel_path(&sh.path);
+        let s_low = s_rel.to_lowercase();
+        let matched = if s_low.is_empty() {
+            true
+        } else {
+            clean_target == s_low || clean_target.starts_with(&format!("{}/", s_low))
+        };
+        if !matched {
+            continue;
+        }
+        let share_abs = if s_rel.is_empty() {
+            base_dir.clone()
+        } else {
+            base_dir.join(&s_rel)
+        };
+        if !is_safe_path(&base_dir, &share_abs) {
+            continue;
+        }
+        let quota_bytes = (sh.quota_gb * gb) as u64;
+        let used = calc_share_used_bytes(&share_abs, s_rel.is_empty());
+        if used.saturating_add(incoming_bytes) > quota_bytes {
+            return Err(format!(
+                "Share '{}' quota ({:.2} GB) exceeded (used: {}).",
+                sh.name,
+                sh.quota_gb,
+                format_bytes(used)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn path_is_same_or_descendant(parent: &Path, candidate: &Path) -> bool {
+    let parent_real = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    if let Ok(cand_real) = std::fs::canonicalize(candidate) {
+        return cand_real == parent_real || cand_real.starts_with(&parent_real);
+    }
+    candidate == parent || candidate.starts_with(parent)
 }
 
 fn calc_path_size(p: &Path) -> u64 {
@@ -284,28 +463,40 @@ fn move_to_trash(
     if std::fs::rename(abs_path, &dest).is_err() {
         // Cross-device fallback
         if is_dir {
-            copy_dir_recursive(abs_path, &dest)?;
-            std::fs::remove_dir_all(abs_path)?;
+            if let Err(e) = copy_dir_recursive(abs_path, &dest) {
+                let _ = std::fs::remove_dir_all(&dest);
+                return Err(e);
+            }
+            if let Err(e) = std::fs::remove_dir_all(abs_path) {
+                let _ = std::fs::remove_dir_all(&dest);
+                return Err(e);
+            }
         } else {
-            std::fs::copy(abs_path, &dest)?;
-            std::fs::remove_file(abs_path)?;
+            if let Err(e) = std::fs::copy(abs_path, &dest) {
+                let _ = std::fs::remove_file(&dest);
+                return Err(e);
+            }
+            if let Err(e) = std::fs::remove_file(abs_path) {
+                let _ = std::fs::remove_file(&dest);
+                return Err(e);
+            }
         }
     }
-    let mut items = load_trash_index(base_dir);
-    items.insert(
-        0,
-        TrashEntry {
-            id: short_id.clone(),
-            name: orig_name.clone(),
-            stored_name,
-            original_rel_path: clean_rel_path(rel_path),
-            deleted_by: deleted_by.to_string(),
-            deleted_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            size_bytes,
-            is_dir,
-        },
-    );
-    save_trash_index(base_dir, &items);
+    let entry = TrashEntry {
+        id: short_id.clone(),
+        name: orig_name.clone(),
+        stored_name,
+        original_rel_path: clean_rel_path(rel_path),
+        deleted_by: deleted_by.to_string(),
+        deleted_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        size_bytes,
+        is_dir,
+    };
+    with_trash_lock(|| {
+        let mut items = load_trash_index_unlocked(base_dir);
+        items.insert(0, entry);
+        save_trash_index_unlocked(base_dir, &items);
+    });
     Ok((short_id, orig_name))
 }
 
@@ -325,6 +516,42 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), std::io::Error> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn rename_with_cross_device_fallback(src: &Path, dst: &Path) -> Result<(), std::io::Error> {
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            if src.is_dir() {
+                if let Err(e) = copy_dir_recursive(src, dst) {
+                    let _ = std::fs::remove_dir_all(dst);
+                    return Err(if e.kind() == std::io::ErrorKind::Other {
+                        rename_err
+                    } else {
+                        e
+                    });
+                }
+                if let Err(e) = std::fs::remove_dir_all(src) {
+                    let _ = std::fs::remove_dir_all(dst);
+                    return Err(e);
+                }
+            } else {
+                if let Err(e) = std::fs::copy(src, dst) {
+                    let _ = std::fs::remove_file(dst);
+                    return Err(if e.kind() == std::io::ErrorKind::Other {
+                        rename_err
+                    } else {
+                        e
+                    });
+                }
+                if let Err(e) = std::fs::remove_file(src) {
+                    let _ = std::fs::remove_file(dst);
+                    return Err(e);
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 fn wants_json_response(headers: &HeaderMap) -> bool {
@@ -388,10 +615,7 @@ pub async fn list_subpath(
     AxumPath(req_path): AxumPath<String>,
     Query(query): Query<FileGetQuery>,
 ) -> Response {
-    let decoded = urlencoding::decode(&req_path)
-        .map(|c| c.into_owned())
-        .unwrap_or(req_path);
-    handle_list_or_download(state, headers, decoded, query).await
+    handle_list_or_download(state, headers, req_path, query).await
 }
 
 async fn handle_list_or_download(
@@ -633,26 +857,38 @@ pub async fn stream_file_response(
             .to_string()
     };
 
-    // Parse single byte range header if provided (`Range: bytes=start-end`)
+    // Parse single byte range header if provided (`Range: bytes=start-end` or `Range: bytes=-suffix`)
     let mut range_bounds: Option<(u64, u64)> = None;
     if let Some(range_val) = req_headers.get(RANGE).and_then(|v| v.to_str().ok()) {
-        if let Some(spec) = range_val.strip_prefix("bytes=") {
-            if let Some((start_s, end_s)) = spec.split_once('-') {
-                if total_len > 0 {
-                    if let Ok(start) = start_s.trim().parse::<u64>() {
-                        if start < total_len {
-                            let end = end_s
-                                .trim()
-                                .parse::<u64>()
-                                .ok()
-                                .map(|e| e.min(total_len - 1))
-                                .unwrap_or(total_len - 1);
-                            if end >= start {
-                                range_bounds = Some((start, end));
+        if let Some(spec) = range_val.trim().strip_prefix("bytes=") {
+            let spec = spec.trim();
+            if !spec.contains(',') {
+                if let Some((start_s, end_s)) = spec.split_once('-') {
+                    let start_t = start_s.trim();
+                    let end_t = end_s.trim();
+                    if start_t.is_empty() && !end_t.is_empty() {
+                        if let Ok(suffix) = end_t.parse::<u64>() {
+                            if suffix == 0 || total_len == 0 {
+                                return range_not_satisfiable_response(total_len);
                             }
-                        } else {
-                            return (StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable.")
-                                .into_response();
+                            let take = suffix.min(total_len);
+                            range_bounds = Some((total_len - take, total_len - 1));
+                        }
+                    } else if !start_t.is_empty() {
+                        if let Ok(start) = start_t.parse::<u64>() {
+                            let end_opt = if end_t.is_empty() {
+                                Some(total_len.saturating_sub(1))
+                            } else {
+                                end_t.parse::<u64>().ok()
+                            };
+                            if let Some(raw_end) = end_opt {
+                                if end_t.is_empty() || raw_end >= start {
+                                    if total_len == 0 || start >= total_len {
+                                        return range_not_satisfiable_response(total_len);
+                                    }
+                                    range_bounds = Some((start, raw_end.min(total_len - 1)));
+                                }
+                            }
                         }
                     }
                 }
@@ -715,6 +951,16 @@ pub async fn stream_file_response(
             "x-content-type-options",
             HeaderValue::from_static("nosniff"),
         );
+    }
+    resp
+}
+
+fn range_not_satisfiable_response(total_len: u64) -> Response {
+    let mut resp = (StatusCode::RANGE_NOT_SATISFIABLE, "Range not satisfiable.").into_response();
+    let h = resp.headers_mut();
+    h.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{}", total_len)) {
+        h.insert(CONTENT_RANGE, hv);
     }
     resp
 }
@@ -829,14 +1075,14 @@ pub async fn api_file_info(
         .any(|e| lower.ends_with(e))
     {
         "video"
-    } else if [".mp3", ".wav", ".ogg", ".flac"]
+    } else if [".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac"]
         .iter()
         .any(|e| lower.ends_with(e))
     {
         "audio"
     } else if [
         ".txt", ".py", ".js", ".html", ".css", ".json", ".md", ".ini", ".yml", ".sh", ".conf",
-        ".sql", ".rs", ".toml",
+        ".sql", ".sp", ".trigger", ".rs", ".toml",
     ]
     .iter()
     .any(|e| lower.ends_with(e))
@@ -1236,6 +1482,13 @@ pub async fn rename_file(
     if old_abs == base_dir || !is_safe_path(&base_dir, &old_abs) || !old_abs.exists() {
         return (StatusCode::NOT_FOUND, "File or folder not found.").into_response();
     }
+    if crate::disks::is_linux_mount_point(&old_abs) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Cannot rename an active disk mount point.",
+        )
+            .into_response();
+    }
 
     let parent_dir = old_abs.parent().unwrap_or(&base_dir);
     let final_name = if old_abs.is_file() {
@@ -1244,11 +1497,16 @@ pub async fn rename_file(
             .and_then(|e| e.to_str())
             .map(|e| format!(".{}", e))
             .unwrap_or_default();
-        let stem = Path::new(&new_base)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&new_base);
-        format!("{}{}", stem, old_ext)
+        if old_ext.is_empty() {
+            new_base
+        } else {
+            let stem = Path::new(&new_base)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&new_base);
+            format!("{}{}", stem, old_ext)
+        }
     } else {
         new_base
     };
@@ -1364,6 +1622,15 @@ pub async fn move_file(
     if src_abs == base_dir || !is_safe_path(&base_dir, &src_abs) || !src_abs.exists() {
         return move_resp(wants_json, false, "Source item not found.", "", StatusCode::NOT_FOUND);
     }
+    if crate::disks::is_linux_mount_point(&src_abs) {
+        return move_resp(
+            wants_json,
+            false,
+            "Cannot move an active disk mount point.",
+            "",
+            StatusCode::FORBIDDEN,
+        );
+    }
     if !is_safe_path(&base_dir, &dst_dir_abs) || !dst_dir_abs.is_dir() {
         return move_resp(
             wants_json,
@@ -1387,7 +1654,7 @@ pub async fn move_file(
     if target_abs.exists() {
         return move_resp(wants_json, false, "Target already exists in destination.", "", StatusCode::CONFLICT);
     }
-    if src_abs.is_dir() && target_abs.starts_with(&src_abs) {
+    if src_abs.is_dir() && path_is_same_or_descendant(&src_abs, &dst_dir_abs) {
         return move_resp(
             wants_json,
             false,
@@ -1397,7 +1664,7 @@ pub async fn move_file(
         );
     }
 
-    if let Err(e) = std::fs::rename(&src_abs, &target_abs) {
+    if let Err(e) = rename_with_cross_device_fallback(&src_abs, &target_abs) {
         return move_resp(
             wants_json,
             false,
@@ -1652,7 +1919,7 @@ pub async fn api_clipboard_paste(
         let Some(fname) = src_abs.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
-        if src_abs.is_dir() && (dst_dir == src_abs || dst_dir.starts_with(&src_abs)) {
+        if src_abs.is_dir() && path_is_same_or_descendant(&src_abs, &dst_dir) {
             errors.push(format!("Cannot {} '{}' into itself", mode, fname));
             continue;
         }
@@ -1669,13 +1936,25 @@ pub async fn api_clipboard_paste(
                 Err(e) => errors.push(format!("Copy '{}' failed: {}", fname, e)),
             }
         } else {
+            if crate::disks::is_linux_mount_point(&src_abs) {
+                errors.push(format!("Cannot move active mount point '{}'", fname));
+                continue;
+            }
             let target = dst_dir.join(&fname);
             if target.exists() {
                 errors.push(format!("'{}' already exists in destination", fname));
                 continue;
             }
-            match std::fs::rename(&src_abs, &target) {
-                Ok(_) => done += 1,
+            match rename_with_cross_device_fallback(&src_abs, &target) {
+                Ok(_) => {
+                    let new_rel = if dest_rel.is_empty() {
+                        fname.clone()
+                    } else {
+                        format!("{}/{}", dest_rel, fname)
+                    };
+                    crate::routes::links_routes::sync_links_after_move(&state, &src_rel, &new_rel);
+                    done += 1;
+                }
                 Err(e) => errors.push(format!("Move '{}' failed: {}", fname, e)),
             }
         }
@@ -1767,7 +2046,7 @@ pub async fn upload_chunk(
         );
     };
 
-    let client_ip = peer.ip().to_string();
+    let client_ip = crate::routes::auth_routes::extract_client_ip(&headers, peer);
     let mut target_path = String::new();
     let mut relative_path = String::new();
     let mut pin = String::new();
@@ -1775,40 +2054,76 @@ pub async fn upload_chunk(
     let mut raw_upload_id = String::new();
     let mut chunk_index: usize = 0;
     let mut total_chunks: usize = 1;
+    let mut bad_chunk_num = false;
     let mut chunk_bytes: Option<Vec<u8>> = None;
 
-    while let Ok(Some(field)) = multipart.next_field().await {
-        let name = field.name().unwrap_or("").to_string();
-        match name.as_str() {
-            "target_path" => target_path = field.text().await.unwrap_or_default(),
-            "relative_path" => relative_path = field.text().await.unwrap_or_default(),
-            "pin" => pin = field.text().await.unwrap_or_default(),
-            "filename" => raw_filename = field.text().await.unwrap_or_default(),
-            "upload_id" => raw_upload_id = field.text().await.unwrap_or_default(),
-            "chunk_index" => {
-                chunk_index = field.text().await.unwrap_or_default().parse().unwrap_or(0)
-            }
-            "total_chunks" => {
-                total_chunks = field.text().await.unwrap_or_default().parse().unwrap_or(1)
-            }
-            "file" => {
-                if raw_filename.is_empty() {
-                    if let Some(fnm) = field.file_name() {
-                        raw_filename = fnm.to_string();
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(field)) => {
+                let name = field.name().unwrap_or("").to_string();
+                let res: Result<(), String> = match name.as_str() {
+                    "target_path" => field.text().await.map(|v| target_path = v).map_err(|e| e.to_string()),
+                    "relative_path" => field.text().await.map(|v| relative_path = v).map_err(|e| e.to_string()),
+                    "pin" => field.text().await.map(|v| pin = v).map_err(|e| e.to_string()),
+                    "filename" => field.text().await.map(|v| raw_filename = v).map_err(|e| e.to_string()),
+                    "upload_id" => field.text().await.map(|v| raw_upload_id = v).map_err(|e| e.to_string()),
+                    "chunk_index" => field
+                        .text()
+                        .await
+                        .map(|v| match v.trim().parse::<usize>() {
+                            Ok(n) => chunk_index = n,
+                            Err(_) => bad_chunk_num = true,
+                        })
+                        .map_err(|e| e.to_string()),
+                    "total_chunks" => field
+                        .text()
+                        .await
+                        .map(|v| match v.trim().parse::<usize>() {
+                            Ok(n) => total_chunks = n,
+                            Err(_) => bad_chunk_num = true,
+                        })
+                        .map_err(|e| e.to_string()),
+                    "file" => {
+                        if raw_filename.is_empty() {
+                            if let Some(fnm) = field.file_name() {
+                                raw_filename = fnm.to_string();
+                            }
+                        }
+                        match field.bytes().await {
+                            Ok(b) => {
+                                chunk_bytes = Some(b.to_vec());
+                                Ok(())
+                            }
+                            Err(e) => Err(e.to_string()),
+                        }
                     }
-                }
-                match field.bytes().await {
-                    Ok(b) => chunk_bytes = Some(b.to_vec()),
-                    Err(e) => {
-                        return (
-                            StatusCode::BAD_REQUEST,
-                            Json(json!({"success": false, "message": e.to_string()})),
-                        );
+                    _ => {
+                        let _ = field.bytes().await;
+                        Ok(())
                     }
+                };
+                if let Err(e) = res {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"success": false, "message": format!("Failed to read upload chunk: {}", e)})),
+                    );
                 }
             }
-            _ => {}
+            Ok(None) => break,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"success": false, "message": format!("Invalid upload payload: {}", e)})),
+                );
+            }
         }
+    }
+
+    if bad_chunk_num {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"success": false, "message": "Invalid chunk_index or total_chunks."})),
+        );
     }
 
     let target_rel = clean_rel_path(&target_path);
@@ -1974,6 +2289,21 @@ pub async fn upload_chunk(
         );
     }
 
+    let quota_rel = if sub_rel.is_empty() {
+        target_rel.clone()
+    } else if target_rel.is_empty() {
+        sub_rel.clone()
+    } else {
+        format!("{}/{}", target_rel, sub_rel)
+    };
+    if let Err(msg) = check_share_quota(&state, &quota_rel, total_size) {
+        let _ = std::fs::remove_dir_all(&upload_temp_dir);
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"success": false, "message": msg})),
+        );
+    }
+
     // Backup existing file before overwriting (matches app.py)
     if file_path.exists() {
         let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
@@ -2088,98 +2418,169 @@ pub async fn api_global_search(
     let check_path = q_lower.contains('/');
     let admin = is_admin_user(&user);
     let base_dir = state.effective_storage_dir();
+    let state_bg = state.clone();
+    let user_bg = user.clone();
 
-    let mut stack = vec![(base_dir.clone(), String::new())];
-    let mut visited = 0usize;
-    let mut total_found = 0usize;
-    let mut truncated = false;
-    let mut results: Vec<(bool, String, String, Value)> = Vec::new();
+    let search_res = tokio::task::spawn_blocking(move || {
+        let mut visited = 0usize;
+        let mut total_found = 0usize;
+        let mut truncated = false;
+        let mut results: Vec<(bool, String, String, Value)> = Vec::new();
+        let mut stack: Vec<(PathBuf, String)> = Vec::new();
 
-    while let Some((curr_abs, curr_rel)) = stack.pop() {
-        if visited >= 25_000 {
-            break;
+        if !admin && get_user_access_for_rel_path(&state_bg.db, &user_bg, "") == "none" {
+            let mut shares = state_bg
+                .db
+                .get_effective_shares_for_user(&user_bg)
+                .unwrap_or_default();
+            let mut share_rels: Vec<String> = shares
+                .drain(..)
+                .map(|es| clean_rel_path(&es.share.path))
+                .filter(|sp| !sp.is_empty() && !has_hidden_segment(sp))
+                .collect();
+            share_rels.sort_by_key(|s| s.len());
+            let mut kept: Vec<String> = Vec::new();
+            for sp in share_rels {
+                let sp_low = sp.to_lowercase();
+                if kept.iter().any(|k| {
+                    let k_low = k.to_lowercase();
+                    sp_low == k_low || sp_low.starts_with(&format!("{}/", k_low))
+                }) {
+                    continue;
+                }
+                let sh_abs = base_dir.join(&sp);
+                if is_safe_path(&base_dir, &sh_abs) && sh_abs.is_dir() {
+                    let name = sh_abs
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| sp.clone());
+                    let name_lower = name.to_lowercase();
+                    if name_lower.contains(&q_lower)
+                        || (check_path && sp_low.contains(&q_lower))
+                    {
+                        let parent_path = sp
+                            .rsplit_once('/')
+                            .map(|(p, _)| p.to_string())
+                            .unwrap_or_default();
+                        total_found += 1;
+                        if results.len() < limit {
+                            results.push((
+                                false,
+                                name_lower,
+                                sp_low,
+                                json!({
+                                    "name": name,
+                                    "rel_path": sp,
+                                    "parent_path": parent_path,
+                                    "is_dir": true,
+                                    "size_formatted": "-",
+                                    "size_bytes": 0,
+                                    "file_type": "Folder",
+                                }),
+                            ));
+                        } else {
+                            truncated = true;
+                        }
+                    }
+                    kept.push(sp.clone());
+                    stack.push((sh_abs, sp));
+                }
+            }
+        } else {
+            stack.push((base_dir, String::new()));
         }
-        let Ok(rd) = std::fs::read_dir(&curr_abs) else {
-            continue;
-        };
-        for de in rd.flatten() {
-            visited += 1;
+
+        while let Some((curr_abs, curr_rel)) = stack.pop() {
             if visited >= 25_000 {
                 break;
             }
-            let name = de.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
+            let Ok(rd) = std::fs::read_dir(&curr_abs) else {
                 continue;
-            }
-            let Ok(ft) = de.file_type() else { continue };
-            if ft.is_symlink() {
-                continue;
-            }
-            let rel = if curr_rel.is_empty() {
-                name.clone()
-            } else {
-                format!("{}/{}", curr_rel, name)
             };
-            if !admin && get_user_access_for_rel_path(&state.db, &user, &rel) == "none" {
-                continue;
-            }
-            let name_lower = name.to_lowercase();
-            let is_dir = ft.is_dir();
-            if is_dir {
-                stack.push((de.path(), rel.clone()));
-            } else {
-                let ext = de
-                    .path()
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| format!(".{}", e.to_lowercase()))
-                    .unwrap_or_default();
-                if !is_allowed_extension(&state, &ext, true) {
+            for de in rd.flatten() {
+                visited += 1;
+                if visited >= 25_000 {
+                    break;
+                }
+                let name = de.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
                     continue;
                 }
-            }
-
-            if name_lower.contains(&q_lower) || (check_path && rel.to_lowercase().contains(&q_lower))
-            {
-                total_found += 1;
-                if results.len() < limit {
-                    let raw_bytes = if is_dir {
-                        0
-                    } else {
-                        de.metadata().map(|m| m.len()).unwrap_or(0)
-                    };
-                    let ftype = if is_dir {
-                        "Folder".to_string()
-                    } else {
-                        de.path()
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e.to_uppercase())
-                            .unwrap_or_else(|| "FILE".to_string())
-                    };
-                    results.push((
-                        !is_dir,
-                        name_lower,
-                        rel.to_lowercase(),
-                        json!({
-                            "name": name,
-                            "rel_path": rel,
-                            "parent_path": curr_rel,
-                            "is_dir": is_dir,
-                            "size_formatted": if is_dir { "-".to_string() } else { format_bytes(raw_bytes) },
-                            "size_bytes": raw_bytes,
-                            "file_type": ftype,
-                        }),
-                    ));
+                let Ok(ft) = de.file_type() else { continue };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let rel = if curr_rel.is_empty() {
+                    name.clone()
                 } else {
-                    truncated = true;
+                    format!("{}/{}", curr_rel, name)
+                };
+                if !admin && get_user_access_for_rel_path(&state_bg.db, &user_bg, &rel) == "none" {
+                    continue;
+                }
+                let name_lower = name.to_lowercase();
+                let is_dir = ft.is_dir();
+                if is_dir {
+                    stack.push((de.path(), rel.clone()));
+                } else {
+                    let ext = de
+                        .path()
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| format!(".{}", e.to_lowercase()))
+                        .unwrap_or_default();
+                    if !is_allowed_extension(&state_bg, &ext, true) {
+                        continue;
+                    }
+                }
+
+                if name_lower.contains(&q_lower)
+                    || (check_path && rel.to_lowercase().contains(&q_lower))
+                {
+                    total_found += 1;
+                    if results.len() < limit {
+                        let raw_bytes = if is_dir {
+                            0
+                        } else {
+                            de.metadata().map(|m| m.len()).unwrap_or(0)
+                        };
+                        let ftype = if is_dir {
+                            "Folder".to_string()
+                        } else {
+                            de.path()
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .map(|e| e.to_uppercase())
+                                .unwrap_or_else(|| "FILE".to_string())
+                        };
+                        results.push((
+                            !is_dir,
+                            name_lower,
+                            rel.to_lowercase(),
+                            json!({
+                                "name": name,
+                                "rel_path": rel,
+                                "parent_path": curr_rel,
+                                "is_dir": is_dir,
+                                "size_formatted": if is_dir { "-".to_string() } else { format_bytes(raw_bytes) },
+                                "size_bytes": raw_bytes,
+                                "file_type": ftype,
+                            }),
+                        ));
+                    } else {
+                        truncated = true;
+                    }
                 }
             }
         }
-    }
 
-    results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
-    let items: Vec<Value> = results.into_iter().map(|(_, _, _, v)| v).collect();
+        results.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+        let items: Vec<Value> = results.into_iter().map(|(_, _, _, v)| v).collect();
+        (items, total_found, truncated, visited >= 25_000)
+    })
+    .await;
+
+    let (items, total_found, truncated, partial_index) = search_res.unwrap_or_default();
 
     (
         StatusCode::OK,
@@ -2189,7 +2590,7 @@ pub async fn api_global_search(
             "results": items,
             "total_found": total_found,
             "truncated": truncated,
-            "partial_index": visited >= 25_000,
+            "partial_index": partial_index,
             "cache_hit": false,
             "elapsed_ms": t0.elapsed().as_millis() as u64,
         })),
@@ -2225,10 +2626,12 @@ pub async fn api_list_trash(
                 "id": it.id,
                 "name": it.name,
                 "stored_name": it.stored_name,
+                "orig_rel_path": it.original_rel_path,
                 "original_rel_path": it.original_rel_path,
                 "deleted_by": it.deleted_by,
                 "deleted_at": it.deleted_at,
                 "size_bytes": it.size_bytes,
+                "size_label": sz_fmt,
                 "size_formatted": sz_fmt,
                 "is_dir": it.is_dir,
             })
@@ -2314,31 +2717,39 @@ pub async fn api_restore_trash(
     }
     if dest_abs.exists() {
         let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-        let stem = dest_abs
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("restored")
-            .to_string();
-        let ext = dest_abs
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| format!(".{}", e))
-            .unwrap_or_default();
-        dest_abs = dest_abs
-            .parent()
-            .unwrap_or(&base_dir)
-            .join(format!("{}_restored_{}{}", stem, stamp, ext));
+        let new_name = if target.is_dir {
+            let name = dest_abs
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("restored");
+            format!("{}_restored_{}", name, stamp)
+        } else {
+            let stem = dest_abs
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("restored");
+            let ext = dest_abs
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{}", e))
+                .unwrap_or_default();
+            format!("{}_restored_{}{}", stem, stamp, ext)
+        };
+        dest_abs = dest_abs.parent().unwrap_or(&base_dir).join(new_name);
     }
 
-    if let Err(e) = std::fs::rename(&stored_abs, &dest_abs) {
+    if let Err(e) = rename_with_cross_device_fallback(&stored_abs, &dest_abs) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"success": false, "message": format!("Restore failed: {}", e)})),
         );
     }
 
-    let remaining: Vec<TrashEntry> = items.into_iter().filter(|it| it.id != item_id).collect();
-    save_trash_index(&base_dir, &remaining);
+    with_trash_lock(|| {
+        let cur = load_trash_index_unlocked(&base_dir);
+        let remaining: Vec<TrashEntry> = cur.into_iter().filter(|it| it.id != item_id).collect();
+        save_trash_index_unlocked(&base_dir, &remaining);
+    });
     let rel_restored = dest_abs
         .strip_prefix(&base_dir)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -2396,14 +2807,23 @@ pub async fn api_delete_trash_item(
 
     let stored_abs = trash_dir.join(&target.stored_name);
     if is_safe_path(&trash_dir, &stored_abs) && stored_abs.exists() {
-        if stored_abs.is_dir() {
-            let _ = std::fs::remove_dir_all(&stored_abs);
+        let rm_res = if stored_abs.is_dir() {
+            std::fs::remove_dir_all(&stored_abs)
         } else {
-            let _ = std::fs::remove_file(&stored_abs);
+            std::fs::remove_file(&stored_abs)
+        };
+        if let Err(e) = rm_res {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "message": format!("Failed to delete payload: {}", e)})),
+            );
         }
     }
-    let remaining: Vec<TrashEntry> = items.into_iter().filter(|it| it.id != item_id).collect();
-    save_trash_index(&base_dir, &remaining);
+    with_trash_lock(|| {
+        let cur = load_trash_index_unlocked(&base_dir);
+        let remaining: Vec<TrashEntry> = cur.into_iter().filter(|it| it.id != item_id).collect();
+        save_trash_index_unlocked(&base_dir, &remaining);
+    });
     let _ = state.db.log_audit_event(
         "TRASH_PURGE",
         &format_actor_label(&user),
@@ -2443,20 +2863,33 @@ pub async fn api_empty_trash(
     let trash_dir = base_dir.join(".trash");
     let items = load_trash_index(&base_dir);
     let mut removed = 0usize;
-    for it in &items {
+    let mut removed_ids = HashSet::new();
+    for it in items {
         let stored_abs = trash_dir.join(&it.stored_name);
-        if is_safe_path(&trash_dir, &stored_abs) && stored_abs.exists() {
-            let res = if stored_abs.is_dir() {
-                std::fs::remove_dir_all(&stored_abs)
+        if is_safe_path(&trash_dir, &stored_abs) {
+            if stored_abs.exists() {
+                let res = if stored_abs.is_dir() {
+                    std::fs::remove_dir_all(&stored_abs)
+                } else {
+                    std::fs::remove_file(&stored_abs)
+                };
+                if res.is_ok() {
+                    removed += 1;
+                    removed_ids.insert(it.id);
+                }
             } else {
-                std::fs::remove_file(&stored_abs)
-            };
-            if res.is_ok() {
-                removed += 1;
+                removed_ids.insert(it.id);
             }
         }
     }
-    save_trash_index(&base_dir, &[]);
+    with_trash_lock(|| {
+        let cur = load_trash_index_unlocked(&base_dir);
+        let remaining: Vec<TrashEntry> = cur
+            .into_iter()
+            .filter(|it| !removed_ids.contains(&it.id))
+            .collect();
+        save_trash_index_unlocked(&base_dir, &remaining);
+    });
     let _ = state.db.log_audit_event(
         "TRASH_EMPTY",
         &format_actor_label(&user),
@@ -2512,8 +2945,8 @@ pub async fn upload_direct(
     if !target_rel.is_empty() && has_hidden_segment(&target_rel) {
         return (StatusCode::FORBIDDEN, "Access to hidden system path denied.").into_response();
     }
+    let client_ip = crate::routes::auth_routes::extract_client_ip(&headers, peer);
     if is_admin_user(&user) {
-        let client_ip = peer.ip().to_string();
         if let Err(retry) = state.rate_limiter.check("upload_pin", &client_ip) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
@@ -2548,8 +2981,9 @@ pub async fn upload_direct(
     if !is_safe_path(&base_dir, &dest_abs) {
         return (StatusCode::FORBIDDEN, "Unauthorized upload path.").into_response();
     }
-    let _ = std::fs::create_dir_all(&dest_abs);
 
+    let mut valid_files: Vec<(String, PathBuf, Vec<u8>)> = Vec::new();
+    let mut total_incoming: u64 = 0;
     for (raw_fn, data) in files_buf {
         let Some(fname) = sanitize_filename(&raw_fn) else {
             continue;
@@ -2566,6 +3000,16 @@ pub async fn upload_direct(
         if !is_safe_path(&dest_abs, &target_file) || !is_safe_path(&base_dir, &target_file) {
             continue;
         }
+        total_incoming = total_incoming.saturating_add(data.len() as u64);
+        valid_files.push((fname, target_file, data));
+    }
+
+    if let Err(msg) = check_share_quota(&state, &target_rel, total_incoming) {
+        return (StatusCode::PAYLOAD_TOO_LARGE, msg).into_response();
+    }
+
+    let _ = std::fs::create_dir_all(&dest_abs);
+    for (fname, target_file, data) in valid_files {
         if tokio::fs::write(&target_file, &data).await.is_ok() {
             let rel_saved = if target_rel.is_empty() {
                 fname
@@ -2575,7 +3019,7 @@ pub async fn upload_direct(
             let _ = state.db.log_audit_event(
                 "UPLOAD",
                 &format_actor_label(&user),
-                &peer.ip().to_string(),
+                &client_ip,
                 &format!("/{}", rel_saved),
                 &format!("Uploaded ({}) [rush]", format_bytes(data.len() as u64)),
                 "success",
@@ -2686,6 +3130,12 @@ pub async fn compress_file(
     }
     if let Err((code, msg)) =
         check_edit_permission(&state, &user, &sid, &target_rel, form.pin.as_deref())
+    {
+        return (code, msg).into_response();
+    }
+    let parent_rel = target_rel.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+    if let Err((code, msg)) =
+        check_edit_permission(&state, &user, &sid, parent_rel, form.pin.as_deref())
     {
         return (code, msg).into_response();
     }
@@ -2802,6 +3252,9 @@ pub async fn bulk_compress(
             targets.push(abs);
         }
     }
+    if targets.is_empty() {
+        return (StatusCode::BAD_REQUEST, "No accessible files selected.").into_response();
+    }
 
     let out_c = output_abs.clone();
     let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -2911,6 +3364,13 @@ pub async fn extract_file(
                 }
             }
             let raw_name = entry.name().replace('\\', "/");
+            let trimmed_name = raw_name.trim_matches('/');
+            if trimmed_name.is_empty() || trimmed_name == "." {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Unsafe or empty entry path detected in archive.".into(),
+                ));
+            }
             if raw_name.contains(':') || has_hidden_segment(&raw_name) {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -2981,6 +3441,8 @@ pub async fn extract_file(
                 }
                 total_written = total_written.saturating_add(n as u64);
                 if total_written > MAX_UPLOAD_BYTES {
+                    drop(out_file);
+                    let _ = std::fs::remove_file(&out_path);
                     return Err((
                         StatusCode::PAYLOAD_TOO_LARGE,
                         "Actual decompressed size exceeded limit.".into(),

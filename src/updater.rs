@@ -62,8 +62,12 @@ pub fn is_trusted_github_download_url(raw: &str) -> bool {
     let Some(rest) = raw.strip_prefix("https://") else {
         return false;
     };
-    let host = rest
-        .split(['/', '?', '#'])
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return false;
+    }
+    let host = authority
+        .split(':')
         .next()
         .unwrap_or("")
         .to_lowercase();
@@ -92,10 +96,11 @@ pub fn is_trusted_download_url(raw: &str) -> bool {
     let Some(rest) = raw.strip_prefix("http://") else {
         return false;
     };
-    let host = rest
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("")
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return false;
+    }
+    let host = authority
         .split(':')
         .next()
         .unwrap_or("")
@@ -113,8 +118,16 @@ pub fn update_api_base() -> String {
     if base.starts_with("https://") {
         return base;
     }
-    if local_update_tests_enabled() && (base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost")) {
-        return base;
+    if local_update_tests_enabled() {
+        if let Some(rest) = base.strip_prefix("http://") {
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            if !authority.contains('@') && !authority.contains('\\') {
+                let host = authority.split(':').next().unwrap_or("").to_lowercase();
+                if host == "127.0.0.1" || host == "localhost" {
+                    return base;
+                }
+            }
+        }
     }
     default
 }
@@ -195,6 +208,8 @@ pub fn parse_release_info(body: &Value, repo: &str, current_version: &str) -> Up
         .to_string();
     let release_url = body["html_url"]
         .as_str()
+        .map(str::trim)
+        .filter(|s| is_trusted_github_download_url(s))
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("https://github.com/{}/releases", repo));
     let assets = body["assets"].as_array().cloned().unwrap_or_default();
@@ -290,9 +305,19 @@ pub fn download_and_apply_windows_update(info: &UpdateInfo) -> Result<(), String
         .map_err(|e| format!("Runtime init failed: {}", e))?;
 
     let (bytes, sums_text) = rt.block_on(async {
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                attempt.error("Too many redirects")
+            } else if is_trusted_download_url(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.error("Untrusted update redirect URL rejected")
+            }
+        });
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(180))
             .user_agent(format!("NoraNAS/{}", CURRENT_VERSION))
+            .redirect(redirect_policy)
             .build()
             .map_err(|e| format!("HTTP client error: {}", e))?;
         let resp = client
@@ -336,22 +361,55 @@ pub fn download_and_apply_windows_update(info: &UpdateInfo) -> Result<(), String
         Ok::<_, String>((bytes, sums_text))
     })?;
 
+    // Verify SHA-256 of the downloaded asset against SHA256SUMS.txt before unzipping.
+    if let Some(ref sums) = sums_text {
+        let expected = expected_sha256_from_sums(sums, asset_name)
+            .ok_or_else(|| format!("Could not find {} in SHA256SUMS.txt.", asset_name))?;
+        let actual = hex::encode(Sha256::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(&expected) {
+            return Err(format!(
+                "Update checksum mismatch for {}: expected {}, got {}.",
+                asset_name, expected, actual
+            ));
+        }
+    }
+
+    const MAX_UPDATE_EXE_BYTES: u64 = 256 * 1024 * 1024;
     let exe_bytes: Vec<u8> = if asset_name.to_lowercase().ends_with(".zip") {
         let cursor = std::io::Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(cursor)
             .map_err(|e| format!("Invalid update ZIP archive: {}", e))?;
-        let mut found = None;
+        let mut exact_idx: Option<usize> = None;
+        let mut fallback_idx: Option<usize> = None;
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-            let fname = file.name().to_lowercase();
-            if fname.ends_with("noranas.exe") || fname.ends_with(".exe") {
-                let mut buf = Vec::new();
-                file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-                found = Some(buf);
+            let file = archive.by_index(i).map_err(|e| e.to_string())?;
+            if !file.is_file() {
+                continue;
+            }
+            let fname = file.name().replace('\\', "/").to_lowercase();
+            let base = fname.rsplit('/').next().unwrap_or(&fname);
+            if base == "noranas.exe" {
+                exact_idx = Some(i);
                 break;
+            } else if base.ends_with(".exe") && fallback_idx.is_none() {
+                fallback_idx = Some(i);
             }
         }
-        found.ok_or_else(|| "NoraNAS.exe was not found inside the release ZIP archive.".to_string())?
+        let target_idx = exact_idx
+            .or(fallback_idx)
+            .ok_or_else(|| "NoraNAS.exe was not found inside the release ZIP archive.".to_string())?;
+        let file = archive.by_index(target_idx).map_err(|e| e.to_string())?;
+        if file.size() > MAX_UPDATE_EXE_BYTES {
+            return Err("Update executable inside ZIP exceeds maximum allowed size.".to_string());
+        }
+        let mut buf = Vec::new();
+        file.take(MAX_UPDATE_EXE_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        if buf.len() as u64 > MAX_UPDATE_EXE_BYTES {
+            return Err("Update executable inside ZIP exceeds maximum allowed size.".to_string());
+        }
+        buf
     } else {
         bytes
     };
@@ -359,19 +417,6 @@ pub fn download_and_apply_windows_update(info: &UpdateInfo) -> Result<(), String
     // Validate PE magic header ("MZ") & reasonable size (> 1 MB) before swapping
     if exe_bytes.len() < 1_000_000 || !exe_bytes.starts_with(b"MZ") {
         return Err("Downloaded file is not a valid Windows executable (.exe).".to_string());
-    }
-
-    // Verify SHA-256 against SHA256SUMS.txt when the release publishes it.
-    if let Some(ref sums) = sums_text {
-        let expected = expected_sha256_from_sums(sums, asset_name)
-            .ok_or_else(|| format!("Could not find {} in SHA256SUMS.txt.", asset_name))?;
-        let actual = hex::encode(Sha256::digest(&exe_bytes));
-        if !actual.eq_ignore_ascii_case(&expected) {
-            return Err(format!(
-                "Update checksum mismatch for {}: expected {}, got {}.",
-                asset_name, expected, actual
-            ));
-        }
     }
 
     std::fs::write(&staged_exe, &exe_bytes)
@@ -399,26 +444,25 @@ for ($i = 0; $i -lt 120; $i++) {{
     Start-Sleep -Milliseconds 250
 }}
 Start-Sleep -Milliseconds 300
-if (-not (Test-Path -LiteralPath $newPath)) {{ Log "staged update missing: $newPath" }}
-if (Test-Path -LiteralPath $oldPath) {{ Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue }}
-Move-Item -LiteralPath $exePath -Destination $oldPath -Force -ErrorAction SilentlyContinue
 $swapped = $false
+$movedOld = $false
 try {{
     if (-not (Test-Path -LiteralPath $newPath)) {{ throw "staged update missing: $newPath" }}
     if ((Get-Item -LiteralPath $newPath).Length -lt 1000000) {{ throw "staged update is smaller than 1 MB" }}
-    try {{
-        Move-Item -LiteralPath $newPath -Destination $exePath -Force -ErrorAction Stop
-        $swapped = $true
-        Log "binary swapped to $exePath"
-    }} catch {{
-        Log "swap failed: $_"
+    if (Test-Path -LiteralPath $oldPath) {{ Remove-Item -LiteralPath $oldPath -Force -ErrorAction Stop }}
+    if (Test-Path -LiteralPath $exePath) {{
+        Move-Item -LiteralPath $exePath -Destination $oldPath -Force -ErrorAction Stop
+        $movedOld = $true
     }}
+    Move-Item -LiteralPath $newPath -Destination $exePath -Force -ErrorAction Stop
+    $swapped = $true
+    Log "binary swapped to $exePath"
 }} catch {{
     Log "update failed: $_"
 }}
 if ($swapped) {{
     if (Test-Path -LiteralPath $oldPath) {{ Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue }}
-}} elseif (Test-Path -LiteralPath $oldPath) {{
+}} elseif ($movedOld -and (Test-Path -LiteralPath $oldPath)) {{
     Log "restoring previous NoraNAS.exe"
     Move-Item -LiteralPath $oldPath -Destination $exePath -Force -ErrorAction SilentlyContinue
 }}
@@ -441,10 +485,12 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
     let mut bom_ps = Vec::with_capacity(3 + ps.len());
     bom_ps.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
     bom_ps.extend_from_slice(ps.as_bytes());
-    std::fs::write(&swap_script, &bom_ps)
-        .map_err(|e| format!("Failed to write updater script: {}", e))?;
+    if let Err(e) = std::fs::write(&swap_script, &bom_ps) {
+        let _ = std::fs::remove_file(&staged_exe);
+        return Err(format!("Failed to write updater script: {}", e));
+    }
 
-    Command::new("powershell.exe")
+    if let Err(e) = Command::new("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -460,7 +506,11 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("Failed to launch updater process: {}", e))?;
+    {
+        let _ = std::fs::remove_file(&swap_script);
+        let _ = std::fs::remove_file(&staged_exe);
+        return Err(format!("Failed to launch updater process: {}", e));
+    }
 
     Ok(())
 }

@@ -29,14 +29,55 @@ const DEFAULT_PBKDF2_ITERATIONS: u32 = 600_000;
 // Werkzeug-Compatible Password / PIN Hashing & Verification
 // =============================================================================
 
+/// Check whether `s` is already a well-formed Werkzeug `pbkdf2:*` or `scrypt:*` hash.
+fn is_valid_werkzeug_hash(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('$').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    let (method_spec, salt, expected_hex) = (parts[0], parts[1], parts[2]);
+    if salt.is_empty() || expected_hex.is_empty() {
+        return false;
+    }
+    let Ok(expected) = hex::decode(expected_hex) else {
+        return false;
+    };
+    if expected.is_empty() {
+        return false;
+    }
+    let mparts: Vec<&str> = method_spec.split(':').collect();
+    if method_spec.starts_with("pbkdf2:") {
+        if (mparts.len() != 2 && mparts.len() != 3) || mparts[0] != "pbkdf2" {
+            return false;
+        }
+        if !matches!(mparts[1], "sha256" | "sha512") {
+            return false;
+        }
+        if mparts.len() == 3 && !mparts[2].parse::<u32>().is_ok_and(|n| n > 0) {
+            return false;
+        }
+        return true;
+    }
+    if method_spec.starts_with("scrypt:") {
+        if mparts.len() != 4 || mparts[0] != "scrypt" {
+            return false;
+        }
+        let n_ok = mparts[1].parse::<u64>().is_ok_and(|v| v > 1 && v.is_power_of_two());
+        let r_ok = mparts[2].parse::<u32>().is_ok_and(|v| v > 0);
+        let p_ok = mparts[3].parse::<u32>().is_ok_and(|v| v > 0);
+        return n_ok && r_ok && p_ok;
+    }
+    false
+}
+
 /// Generate a Werkzeug-compatible `pbkdf2:sha256:600000$<salt>$<hex>` hash.
-/// Preserves existing `pbkdf2:` / `scrypt:` hashes unchanged.
+/// Preserves existing valid `pbkdf2:` / `scrypt:` hashes unchanged.
 pub fn hash_password(raw_password: &str) -> String {
     let trimmed = raw_password.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    if trimmed.starts_with("pbkdf2:") || trimmed.starts_with("scrypt:") {
+    if is_valid_werkzeug_hash(trimmed) {
         return trimmed.to_string();
     }
     let salt: String = thread_rng()
@@ -82,13 +123,16 @@ fn verify_werkzeug_pbkdf2(password: &str, stored: &str) -> bool {
         return false;
     }
     let (method_spec, salt, expected_hex) = (parts[0], parts[1], parts[2]);
+    if salt.is_empty() || expected_hex.is_empty() {
+        return false;
+    }
     let expected = match hex::decode(expected_hex) {
-        Ok(b) => b,
-        Err(_) => return false,
+        Ok(b) if !b.is_empty() => b,
+        _ => return false,
     };
 
     let mparts: Vec<&str> = method_spec.split(':').collect();
-    if mparts.len() < 2 || mparts[0] != "pbkdf2" {
+    if (mparts.len() != 2 && mparts.len() != 3) || mparts[0] != "pbkdf2" {
         return false;
     }
     let digest = mparts[1];
@@ -122,9 +166,12 @@ fn verify_werkzeug_scrypt(password: &str, stored: &str) -> bool {
         return false;
     }
     let (method_spec, salt, expected_hex) = (parts[0], parts[1], parts[2]);
+    if salt.is_empty() || expected_hex.is_empty() {
+        return false;
+    }
     let expected = match hex::decode(expected_hex) {
-        Ok(b) => b,
-        Err(_) => return false,
+        Ok(b) if !b.is_empty() => b,
+        _ => return false,
     };
 
     // Format: scrypt:N:r:p (e.g. scrypt:32768:8:1)
@@ -187,7 +234,9 @@ pub fn verify_session_cookie(secret: &[u8], cookie_val: &str) -> Option<String> 
 
 pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     for value in headers.get_all(COOKIE) {
-        let raw = value.to_str().ok()?;
+        let Ok(raw) = value.to_str() else {
+            continue;
+        };
         for part in raw.split(';') {
             let trimmed = part.trim();
             if let Some((k, v)) = trimmed.split_once('=') {
@@ -239,14 +288,17 @@ pub struct SessionTouchCache {
 
 impl SessionTouchCache {
     pub fn should_touch(&self, sid: &str) -> bool {
-        let mut map = match self.inner.lock() {
-            Ok(g) => g,
-            Err(_) => return false,
-        };
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if let Some(prev) = map.get(sid) {
             if now.duration_since(*prev) < Duration::from_secs(60) {
                 return false;
+            }
+        }
+        if map.len() >= 1024 {
+            map.retain(|_, prev| now.duration_since(*prev) < Duration::from_secs(60));
+            if map.len() >= 4096 {
+                map.clear();
             }
         }
         map.insert(sid.to_string(), now);
@@ -264,12 +316,12 @@ pub fn resolve_current_user(
     let raw_cookie = extract_cookie(headers, SESSION_COOKIE_NAME)?;
     let sid = verify_session_cookie(secret, &raw_cookie)?;
     let sess = db.get_active_web_session(&sid).ok()??;
-    if touch_cache.should_touch(&sid) {
-        let _ = db.touch_web_session(&sid);
-    }
     let user = db.get_user_by_id(sess.user_id).ok()??;
     if !user.is_active {
         return None;
+    }
+    if touch_cache.should_touch(&sid) {
+        let _ = db.touch_web_session(&sid);
     }
     Some((user, sid))
 }
@@ -365,10 +417,17 @@ pub fn get_user_access_for_rel_path(db: &Database, user: &User, rel_path: &str) 
         return "full".to_string();
     }
 
-    let clean_rel = rel_path
-        .replace('\\', "/")
-        .trim_matches('/')
-        .to_lowercase();
+    let normalized_rel = rel_path.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in normalized_rel.split('/') {
+        if seg == ".." {
+            return "none".to_string();
+        }
+        if !seg.is_empty() && seg != "." {
+            parts.push(seg.to_lowercase());
+        }
+    }
+    let clean_rel = parts.join("/");
     let shares = match db.get_effective_shares_for_user(user) {
         Ok(s) => s,
         Err(_) => return "none".to_string(),
@@ -430,10 +489,7 @@ impl AuthRateLimiter {
 
     /// Returns `Ok(())` if allowed, or `Err(retry_after_seconds)` if locked.
     pub fn check(&self, scope: &str, key: &str) -> Result<(), u64> {
-        let mut map = match self.store.lock() {
-            Ok(g) => g,
-            Err(_) => return Ok(()),
-        };
+        let mut map = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if let Some(rec) = map.get_mut(&(scope.to_string(), key.to_string())) {
             if let Some(until) = rec.locked_until {
@@ -449,17 +505,30 @@ impl AuthRateLimiter {
 
     /// Records a failure; returns `true` if the key is now locked out.
     pub fn record_failure(&self, scope: &str, key: &str) -> bool {
-        let mut map = match self.store.lock() {
-            Ok(g) => g,
-            Err(_) => return false,
-        };
+        let mut map = self.store.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
+        if map.len() >= 1024 {
+            map.retain(|_, rec| {
+                rec.locked_until.is_some_and(|u| now < u)
+                    || rec
+                        .failures
+                        .iter()
+                        .any(|t| now.duration_since(*t) <= self.window)
+            });
+            if map.len() >= 4096 {
+                map.retain(|_, rec| rec.locked_until.is_some_and(|u| now < u));
+            }
+        }
         let entry = map
             .entry((scope.to_string(), key.to_string()))
             .or_insert_with(|| RateRecord {
                 failures: Vec::new(),
                 locked_until: None,
             });
+        if entry.locked_until.is_some_and(|u| now >= u) {
+            entry.locked_until = None;
+            entry.failures.clear();
+        }
         entry
             .failures
             .retain(|t| now.duration_since(*t) <= self.window);
@@ -473,9 +542,8 @@ impl AuthRateLimiter {
     }
 
     pub fn clear(&self, scope: &str, key: &str) {
-        if let Ok(mut map) = self.store.lock() {
-            map.remove(&(scope.to_string(), key.to_string()));
-        }
+        let mut map = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&(scope.to_string(), key.to_string()));
     }
 }
 
@@ -483,75 +551,129 @@ impl AuthRateLimiter {
 // Path Safety (anti path-traversal & symlink escape)
 // =============================================================================
 
-/// Lexically normalize path without touching the filesystem.
-fn lexical_normalize(path: &Path) -> PathBuf {
+/// Lexically normalize path without touching the filesystem and without popping RootDir/Prefix.
+fn lexical_normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
+    let mut depth_above_root = 0usize;
+    let mut has_root = false;
     for comp in path.components() {
         match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => {
+                has_root = true;
+                out.push(comp.as_os_str());
+            }
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                if depth_above_root > 0 {
+                    out.pop();
+                    depth_above_root -= 1;
+                } else if !has_root {
+                    out.push("..");
+                }
             }
-            other => out.push(other.as_os_str()),
+            Component::Normal(s) => {
+                out.push(s);
+                depth_above_root += 1;
+            }
         }
     }
     out
 }
 
+enum TailPart {
+    Normal(std::ffi::OsString),
+    ParentDir,
+}
+
+fn canonicalize_with_tail(path: &Path) -> PathBuf {
+    let abs_orig = if path.is_relative() {
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => path.to_path_buf(),
+        }
+    } else {
+        path.to_path_buf()
+    };
+    if let Ok(real) = std::fs::canonicalize(&abs_orig) {
+        return real;
+    }
+
+    let mut cur = abs_orig.clone();
+    let mut tail: Vec<TailPart> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&cur) {
+            let mut combined = real;
+            for part in tail.into_iter().rev() {
+                match part {
+                    TailPart::Normal(s) => combined.push(s),
+                    TailPart::ParentDir => combined.push(".."),
+                }
+            }
+            return lexical_normalize_path(&combined);
+        }
+        let mut comps: Vec<Component<'_>> = cur.components().collect();
+        let Some(last) = comps.pop() else {
+            break;
+        };
+        match last {
+            Component::Normal(s) => tail.push(TailPart::Normal(s.to_os_string())),
+            Component::ParentDir => tail.push(TailPart::ParentDir),
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir => break,
+        }
+        cur = comps.iter().collect();
+    }
+    lexical_normalize_path(&abs_orig)
+}
+
 /// Verify that `candidate` stays strictly within `base_dir` (resolving symlinks when present).
 pub fn is_safe_path(base_dir: &Path, candidate: &Path) -> bool {
-    let base_real = match std::fs::canonicalize(base_dir) {
-        Ok(p) => p,
-        Err(_) => lexical_normalize(base_dir),
-    };
-
-    if let Ok(target_real) = std::fs::canonicalize(candidate) {
-        return target_real.starts_with(&base_real);
-    }
-
-    // If target does not exist yet (e.g. upload destination), verify its deepest existing ancestor
-    let norm = lexical_normalize(candidate);
-    if !norm.starts_with(lexical_normalize(base_dir)) {
-        return false;
-    }
-    let mut cur = candidate;
-    while let Some(parent) = cur.parent() {
-        if let Ok(parent_real) = std::fs::canonicalize(parent) {
-            return parent_real.starts_with(&base_real);
-        }
-        cur = parent;
-    }
-    false
+    let base_real = canonicalize_with_tail(base_dir);
+    let target_real = canonicalize_with_tail(candidate);
+    target_real.starts_with(&base_real)
 }
 
 // =============================================================================
 // Edit Mode Store (per-session admin edit toggle) & Filename Sanitizer
 // =============================================================================
 
+const EDIT_MODE_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+
 #[derive(Clone, Default)]
 pub struct EditModeStore {
-    inner: Arc<Mutex<HashMap<String, bool>>>,
+    inner: Arc<Mutex<HashMap<String, (bool, Instant)>>>,
 }
 
 impl EditModeStore {
     pub fn set(&self, sid: &str, active: bool) {
-        if let Ok(mut map) = self.inner.lock() {
-            map.insert(sid.to_string(), active);
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if map.len() >= 512 {
+            map.retain(|_, (_, ts)| now.duration_since(*ts) < EDIT_MODE_TTL);
+            if map.len() >= 2048 {
+                map.clear();
+            }
         }
+        map.insert(sid.to_string(), (active, now));
     }
 
     pub fn is_active(&self, sid: &str) -> bool {
-        self.inner
-            .lock()
-            .ok()
-            .and_then(|m| m.get(sid).copied())
-            .unwrap_or(false)
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        match map.get(sid).copied() {
+            Some((active, ts)) if now.duration_since(ts) < EDIT_MODE_TTL => active,
+            Some(_) => {
+                map.remove(sid);
+                false
+            }
+            None => false,
+        }
     }
 
     pub fn remove(&self, sid: &str) {
-        if let Ok(mut map) = self.inner.lock() {
-            map.remove(sid);
-        }
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(sid);
     }
 }
 
@@ -576,7 +698,9 @@ pub fn sanitize_filename(raw: &str) -> Option<String> {
         })
         .take(200)
         .collect();
-    let trimmed = cleaned.trim().trim_end_matches('.');
+    let trimmed = cleaned
+        .trim()
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.starts_with('.') {
         return None;
     }
@@ -584,6 +708,7 @@ pub fn sanitize_filename(raw: &str) -> Option<String> {
         .split('.')
         .next()
         .unwrap_or(trimmed)
+        .trim()
         .to_ascii_lowercase();
     if WINDOWS_RESERVED_NAMES.contains(&stem_low.as_str()) {
         return None;
@@ -662,7 +787,47 @@ mod tests {
 
         assert!(is_safe_path(&tmp, &inside));
         assert!(!is_safe_path(&tmp, &outside));
+        assert!(!is_safe_path(
+            &tmp,
+            &tmp.join("nonexistent").join("..").join("..").join("secret.txt")
+        ));
+
+        let base_c = std::fs::canonicalize(&tmp).unwrap();
+        assert!(is_safe_path(&base_c, &inside));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rejects_empty_digest_and_invalid_hashes() {
+        assert!(!verify_password("anything", "pbkdf2:sha256:600000$saltsalt$"));
+        assert!(!verify_password("anything", "scrypt:16384:8:1$saltsalt$"));
+        assert!(!verify_password("anything", "pbkdf2:sha256:600000$$deadbeef"));
+        let h = hash_password("pbkdf2:not-a-hash");
+        assert!(h.starts_with("pbkdf2:sha256:600000$"));
+        assert!(verify_password("pbkdf2:not-a-hash", &h));
+    }
+
+    #[test]
+    fn extract_cookie_skips_non_utf8_header() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            COOKIE,
+            axum::http::HeaderValue::from_bytes(b"bad=\xff\xfe").unwrap(),
+        );
+        headers.append(
+            COOKIE,
+            axum::http::HeaderValue::from_static("noranas_sid=abc.def"),
+        );
+        assert_eq!(
+            extract_cookie(&headers, SESSION_COOKIE_NAME).as_deref(),
+            Some("abc.def")
+        );
+    }
+
+    #[test]
+    fn sanitize_filename_blocks_padded_reserved_and_trailing_space() {
+        assert!(sanitize_filename("con .txt").is_none());
+        assert_eq!(sanitize_filename("report. .").as_deref(), Some("report"));
     }
 }

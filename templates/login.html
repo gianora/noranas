@@ -240,6 +240,7 @@
         function togglePasswordVisibility() {
             const pinInput = document.getElementById('pin-input');
             const icon = document.getElementById('password-toggle-icon');
+            if (!pinInput || !icon) return;
             if (pinInput.type === 'password') {
                 pinInput.type = 'text';
                 icon.classList.remove('bi-eye');
@@ -262,24 +263,30 @@
                 formTelegram.classList.add('hidden');
                 
                 tabPin.classList.add('bg-slate-800/80', 'text-white');
-                tabPin.classList.remove('text-slate-400');
+                tabPin.classList.remove('bg-transparent', 'text-slate-400');
                 
                 tabTelegram.classList.remove('bg-slate-800/80', 'text-white');
-                tabTelegram.classList.add('text-slate-400');
+                tabTelegram.classList.add('bg-transparent', 'text-slate-400');
             } else {
                 formPin.classList.add('hidden');
                 formTelegram.classList.remove('hidden');
                 
                 tabTelegram.classList.add('bg-slate-800/80', 'text-white');
-                tabTelegram.classList.remove('text-slate-400');
+                tabTelegram.classList.remove('bg-transparent', 'text-slate-400');
                 
                 tabPin.classList.remove('bg-slate-800/80', 'text-white');
-                tabPin.classList.add('text-slate-400');
+                tabPin.classList.add('bg-transparent', 'text-slate-400');
             }
         }
         
-        // Initialize switch state
+        // Initialize switch state & preserve ?next= query on login form submit
         switchLoginMethod('pin');
+        if (window.location.search && window.location.search.includes('next=')) {
+            ['form-pin', 'otp-verify-section'].forEach(fid => {
+                const f = document.getElementById(fid);
+                if (f) f.action = "{{ url_for('login') }}" + window.location.search;
+            });
+        }
 
         function requestOTP() {
             const btn = document.getElementById('btn-request-otp');
@@ -287,20 +294,28 @@
             btn.disabled = true;
             btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin"></i> Sending...';
 
-            fetch('/request_telegram_otp', { method: 'POST' })
-            .then(r => r.json())
+            fetch('/request_telegram_otp', { method: 'POST', credentials: 'same-origin' })
+            .then(async r => {
+                const raw = await r.text();
+                let data = null;
+                try { data = JSON.parse(raw); } catch (_) { data = null; }
+                if (!data) {
+                    throw new Error(`HTTP ${r.status}`);
+                }
+                return data;
+            })
             .then(data => {
                 if (data.success) {
                     document.getElementById('otp-request-section').classList.add('hidden');
                     document.getElementById('otp-verify-section').classList.remove('hidden');
                 } else {
-                    alert(data.message);
+                    alert(data.message || 'Failed to send security code.');
                     btn.disabled = false;
                     btn.innerHTML = originalText;
                 }
             })
             .catch(e => {
-                alert("Failed to connect to server.");
+                alert((e && e.message && e.message.startsWith('HTTP ')) ? `Server error (${e.message}).` : "Failed to connect to server.");
                 btn.disabled = false;
                 btn.innerHTML = originalText;
             });

@@ -14,6 +14,7 @@
 #![cfg(windows)]
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +23,9 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Foundation::{COLORREF, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    GlobalFree, COLORREF, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
     FillRect, GetDC, GetDeviceCaps, InvalidateRect, ReleaseDC, RoundRect, SelectObject, SetBkMode,
@@ -33,7 +36,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, INVALID_FILE_ATTRIBUTES,
 };
-use windows_sys::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -41,19 +46,20 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{
-    SHBrowseForFolderW, SHGetPathFromIDListW, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS,
-    BROWSEINFOW,
+    SHBrowseForFolderW, SHGetPathFromIDListW, ShellExecuteW, BIF_NEWDIALOGSTYLE,
+    BIF_RETURNONLYFSDIRS, BROWSEINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
     DispatchMessageW, DrawIconEx, FindWindowW, GetMessageW, GetSystemMetrics, GetWindowTextLengthW,
     GetWindowTextW, IsDialogMessageW, LoadCursorW, LoadImageW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SendMessageW, SetForegroundWindow, SetProcessDPIAware,
-    SetWindowTextW, ShowWindow, TranslateMessage, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    CS_HREDRAW, CS_VREDRAW, DI_NORMAL, ES_AUTOHSCROLL, ES_NUMBER, ES_PASSWORD, HICON, IDC_ARROW,
-    IMAGE_ICON, LR_DEFAULTCOLOR, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_PAINT, WM_SETFONT, WNDCLASSEXW, WS_CAPTION,
-    WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    RegisterClassExW, SendMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowTextW,
+    ShowWindow, TranslateMessage, UnregisterClassW, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON,
+    BS_PUSHBUTTON, CS_HREDRAW, CS_VREDRAW, DI_NORMAL, ES_AUTOHSCROLL, ES_NUMBER, ES_PASSWORD,
+    HICON, IDC_ARROW, IMAGE_ICON, LR_DEFAULTCOLOR, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_PAINT,
+    WM_SETFONT, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_MINIMIZEBOX, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -101,12 +107,12 @@ enum UpdateUiEvent {
     ApplyDone(Result<(), String>),
 }
 
-static PENDING_UPDATE_EVENT: OnceLock<Mutex<Option<UpdateUiEvent>>> = OnceLock::new();
+static PENDING_UPDATE_EVENT: OnceLock<Mutex<VecDeque<UpdateUiEvent>>> = OnceLock::new();
 
 fn post_update_event(hwnd_raw: isize, ev: UpdateUiEvent) {
-    let lock = PENDING_UPDATE_EVENT.get_or_init(|| Mutex::new(None));
+    let lock = PENDING_UPDATE_EVENT.get_or_init(|| Mutex::new(VecDeque::new()));
     if let Ok(mut guard) = lock.lock() {
-        *guard = Some(ev);
+        guard.push_back(ev);
     }
     if hwnd_raw != 0 {
         unsafe {
@@ -194,6 +200,16 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+fn strip_windows_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", rest)
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
@@ -214,10 +230,24 @@ pub fn mark_path_hidden(path: &Path) {
 }
 
 pub fn open_url_in_browser(url: &str) {
-    let _ = Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return;
+    }
+    let verb_w = to_wide("open");
+    let url_w = to_wide(trimmed);
+    unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb_w.as_ptr(),
+            url_w.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 fn open_folder_in_explorer(path: &str) {
@@ -252,12 +282,16 @@ fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
         }
         let ptr = GlobalLock(hmem) as *mut u16;
         if ptr.is_null() {
+            GlobalFree(hmem);
             CloseClipboard();
             return false;
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
         GlobalUnlock(hmem);
         let ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
+        if !ok {
+            GlobalFree(hmem);
+        }
         CloseClipboard();
         ok
     }
@@ -277,7 +311,7 @@ unsafe fn get_edit_text(hwnd: HWND) -> String {
 }
 
 unsafe fn browse_for_folder(owner: HWND) -> Option<String> {
-    let _ = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    let com_hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
     let title = to_wide("Select NAS Storage Root Folder:");
     let bi = BROWSEINFOW {
         hwndOwner: owner,
@@ -290,17 +324,23 @@ unsafe fn browse_for_folder(owner: HWND) -> Option<String> {
         iImage: 0,
     };
     let pidl = SHBrowseForFolderW(&bi);
-    if pidl.is_null() {
-        return None;
+    let selected = if pidl.is_null() {
+        None
+    } else {
+        let mut path_buf = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
+        CoTaskMemFree(pidl as _);
+        if ok == 0 {
+            None
+        } else {
+            let end = path_buf.iter().position(|&c| c == 0).unwrap_or(path_buf.len());
+            Some(String::from_utf16_lossy(&path_buf[..end]))
+        }
+    };
+    if com_hr >= 0 {
+        CoUninitialize();
     }
-    let mut path_buf = [0u16; 260];
-    let ok = SHGetPathFromIDListW(pidl, path_buf.as_mut_ptr());
-    CoTaskMemFree(pidl as _);
-    if ok == 0 {
-        return None;
-    }
-    let end = path_buf.iter().position(|&c| c == 0).unwrap_or(path_buf.len());
-    Some(String::from_utf16_lossy(&path_buf[..end]))
+    selected
 }
 
 fn load_tray_icon() -> Icon {
@@ -677,14 +717,10 @@ pub fn run_first_time_setup_wizard(
     default_port: u16,
     default_lan: bool,
 ) -> Option<SetupWizardResult> {
-    let default_dir_str = default_nas_dir
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
+    let default_dir_str = strip_windows_verbatim(&default_nas_dir.to_string_lossy());
     let app_dir_norm = std::env::current_dir()
         .map(|p| {
-            p.to_string_lossy()
-                .trim_start_matches(r"\\?\")
+            strip_windows_verbatim(&p.to_string_lossy())
                 .trim_end_matches(['\\', '/'])
                 .to_lowercase()
         })
@@ -760,6 +796,27 @@ pub fn run_first_time_setup_wizard(
         let pos_x = ((screen_w - win_w) / 2).max(20);
         let pos_y = ((screen_h - win_h) / 2).max(20);
 
+        let cleanup_setup_resources = || {
+            for f in [
+                font_title,
+                font_subtitle,
+                font_label,
+                font_input,
+                font_small,
+                font_btn,
+            ] {
+                if !f.is_null() {
+                    DeleteObject(f as _);
+                }
+            }
+            for ico in [header_icon, icon_big, icon_small] {
+                if !ico.is_null() {
+                    DestroyIcon(ico);
+                }
+            }
+            UnregisterClassW(class_w.as_ptr(), hinst);
+        };
+
         let hwnd = CreateWindowExW(
             0,
             class_w.as_ptr(),
@@ -775,6 +832,7 @@ pub fn run_first_time_setup_wizard(
             null(),
         );
         if hwnd.is_null() {
+            cleanup_setup_resources();
             return None;
         }
 
@@ -930,21 +988,7 @@ pub fn run_first_time_setup_wizard(
 
         let out = SETUP_STATE.with(|slot| slot.borrow_mut().take().and_then(|st| st.result));
 
-        for f in [
-            font_title,
-            font_subtitle,
-            font_label,
-            font_input,
-            font_small,
-            font_btn,
-        ] {
-            if !f.is_null() {
-                DeleteObject(f as _);
-            }
-        }
-        if !header_icon.is_null() {
-            DestroyIcon(header_icon);
-        }
+        cleanup_setup_resources();
 
         out
     }
@@ -1298,10 +1342,13 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_UPDATE_EVENT => {
-            let ev = PENDING_UPDATE_EVENT
-                .get()
-                .and_then(|m| m.lock().ok().and_then(|mut g| g.take()));
-            if let Some(ev) = ev {
+            loop {
+                let ev = PENDING_UPDATE_EVENT
+                    .get()
+                    .and_then(|m| m.lock().ok().and_then(|mut g| g.pop_front()));
+                let Some(ev) = ev else {
+                    break;
+                };
                 match ev {
                     UpdateUiEvent::CheckDone { result, silent } => {
                         UI_STATE.with(|slot| {
@@ -1517,16 +1564,16 @@ pub fn run_windows_ui(cfg: WindowsUiConfig) {
         .map(|ip| format!("http://{}:{}", ip, cfg.port))
         .unwrap_or_else(|| local_url.clone());
 
-    let storage_display = std::fs::canonicalize(&cfg.storage_dir)
-        .unwrap_or(cfg.storage_dir)
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
-    let db_display = std::fs::canonicalize(&cfg.db_path)
-        .unwrap_or(cfg.db_path)
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
+    let storage_display = strip_windows_verbatim(
+        &std::fs::canonicalize(&cfg.storage_dir)
+            .unwrap_or(cfg.storage_dir)
+            .to_string_lossy(),
+    );
+    let db_display = strip_windows_verbatim(
+        &std::fs::canonicalize(&cfg.db_path)
+            .unwrap_or(cfg.db_path)
+            .to_string_lossy(),
+    );
 
     // Build System Tray menu
     let menu = Menu::new();

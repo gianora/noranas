@@ -168,11 +168,14 @@
         (function() {
             var btn = document.getElementById('downloadBtn');
             if (!btn) return;
+            var original = btn.innerHTML;
+            var resetTimer = null;
             btn.addEventListener('click', function() {
-                var original = btn.innerHTML;
                 btn.innerHTML = '<i class="bi bi-arrow-repeat animate-spin" style="font-size: 20px;"></i> Downloading...';
-                setTimeout(function() {
+                if (resetTimer) clearTimeout(resetTimer);
+                resetTimer = setTimeout(function() {
                     if (document.body.contains(btn)) btn.innerHTML = original;
+                    resetTimer = null;
                 }, 4000);
             });
         })();

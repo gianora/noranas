@@ -171,8 +171,13 @@ pub fn list_active_smb_sessions() -> Vec<Value> {
     items
         .into_iter()
         .map(|item| {
+            let sid = item["SessionId"]
+                .as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| item["SessionId"].as_str().map(|s| s.to_string()))
+                .unwrap_or_else(|| "-".to_string());
             json!({
-                "pid": item["SessionId"].to_string(),
+                "pid": sid,
                 "username": item["ClientUserName"].as_str().unwrap_or("-"),
                 "group": "Windows SMB",
                 "ip": item["ClientComputerName"].as_str().unwrap_or("-"),
@@ -600,7 +605,9 @@ pub fn apply_windows_smb_shares(
         $shName = [string]$d.name
         $shPath = [string]$d.path
         $shRo   = [bool]$d.read_only
-        $shDesc = if ([string]::IsNullOrWhiteSpace([string]$d.description)) { "$prefix $shName" } else { "$prefix $($d.description)" }
+        $cleanDesc = ([string]$d.description -replace '[\r\n]+', ' ').Trim()
+        $shDescRaw = if ([string]::IsNullOrWhiteSpace($cleanDesc)) { "$prefix $shName" } else { "$prefix $cleanDesc" }
+        $shDesc = if ($shDescRaw.Length -gt 200) { $shDescRaw.Substring(0, 200) } else { $shDescRaw }
 
         if (-not (Test-Path -LiteralPath $shPath)) {
             New-Item -ItemType Directory -Path $shPath -Force | Out-Null
@@ -631,7 +638,8 @@ pub fn apply_windows_smb_shares(
         $existingShare = Get-SmbShare -Name $shName -ErrorAction SilentlyContinue
         if ($null -ne $existingShare) {
             $isManaged = ($existingShare.Description -and $existingShare.Description.StartsWith($prefix))
-            if ($existingShare.Path -ne $shPath -or (-not $isManaged)) {
+            $pathMismatch = ([string]$existingShare.Path).TrimEnd('\') -ine $shPath.TrimEnd('\')
+            if ($pathMismatch -or (-not $isManaged)) {
                 if ($isManaged) {
                     Remove-SmbShare -Name $shName -Force
                     $existingShare = $null
@@ -672,10 +680,10 @@ pub fn apply_windows_smb_shares(
             }
         }
         foreach ($u in $rwUsers) {
-            & icacls.exe $shPath /grant "${u}:(OI)(CI)M" /Q | Out-Null
+            & icacls.exe $shPath /grant:r "${u}:(OI)(CI)M" /Q | Out-Null
         }
         foreach ($u in $roUsers) {
-            & icacls.exe $shPath /grant "${u}:(OI)(CI)RX" /Q | Out-Null
+            & icacls.exe $shPath /grant:r "${u}:(OI)(CI)RX" /Q | Out-Null
         }
 
         $appliedCount++

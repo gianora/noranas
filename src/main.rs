@@ -37,7 +37,7 @@ use routes::files_routes::ThumbnailCache;
 use routes::portal_routes::TelemetryMonitor;
 #[cfg(windows)]
 use std::net::TcpStream;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(windows)]
@@ -236,6 +236,28 @@ fn run_init_setup() {
     }
 }
 
+fn resolve_bind_addr(host: &str, port: u16) -> SocketAddr {
+    let trimmed = host.trim();
+    let bare = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        return SocketAddr::new(ip, port);
+    }
+    if let Ok(mut addrs) = (bare, port).to_socket_addrs() {
+        if let Some(addr) = addrs.next() {
+            return addr;
+        }
+    }
+    tracing::error!(
+        "Invalid bind host '{}'; falling back to 0.0.0.0:{}",
+        host,
+        port
+    );
+    SocketAddr::from(([0, 0, 0, 0], port))
+}
+
 async fn run_http_server(
     app: axum::Router,
     addr: SocketAddr,
@@ -288,7 +310,8 @@ fn main() {
     let secret_path = resolve_secret_path();
     let env_host = env_var_any(&["NORANAS_HOST", "RUSH_HOST"]);
     let env_port: Option<u16> = env_var_any(&["NORANAS_PORT", "RUSH_PORT"])
-        .and_then(|v| v.parse().ok());
+        .and_then(|v| v.parse().ok())
+        .filter(|&p| p >= 1);
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut shared_dir = env_var_any(&["NORANAS_SHARED_DIR", "RUSH_SHARED_DIR"])
         .unwrap_or_else(|| "NAS_Data".to_string());
@@ -325,21 +348,28 @@ fn main() {
     let _ = (is_fresh_db, skip_wizard);
 
     ensure_parent_dir(&db_path);
-    let _ = std::fs::create_dir_all(&shared_dir);
 
     let default_port_str = env_port.unwrap_or(5000).to_string();
+    #[cfg(windows)]
+    let mut set_wizard_init_pw = false;
     #[cfg(windows)]
     if let Some(ref res) = wizard_result {
         if !res.admin_password.trim().is_empty() {
             std::env::set_var("WFS_INIT_PW", res.admin_password.trim());
+            set_wizard_init_pw = true;
         }
     }
     let db = Database::open(&db_path).expect("failed to open SQLite database");
     db.init_and_migrate(&shared_dir, &default_port_str)
         .expect("failed to initialize/migrate SQLite tables");
+    #[cfg(windows)]
+    if set_wizard_init_pw {
+        std::env::remove_var("WFS_INIT_PW");
+    }
 
     #[cfg(windows)]
     if let Some(res) = wizard_result {
+        let _ = std::fs::create_dir_all(&res.nas_dir);
         let _ = db.set_setting("directory", &res.nas_dir);
         let _ = db.set_setting("port", &res.port.to_string());
         let _ = db.set_setting("host", if res.allow_lan { "0.0.0.0" } else { "127.0.0.1" });
@@ -383,7 +413,8 @@ fn main() {
     let port: u16 = env_port.unwrap_or_else(|| {
         db.get_setting("port", "5000")
             .ok()
-            .and_then(|v| v.parse().ok())
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|&p| p >= 1)
             .unwrap_or(5000)
     });
 
@@ -460,9 +491,7 @@ fn main() {
     telegram_bot::spawn_bot_poller(state.clone());
 
     let app = routes::build_router(state, static_dir.clone());
-    let addr: SocketAddr = format!("{}:{}", host, port)
-        .parse()
-        .expect("invalid host/port");
+    let addr = resolve_bind_addr(&host, port);
 
     let templates_label = templates_dir
         .as_ref()

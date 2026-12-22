@@ -97,6 +97,16 @@ pub fn clean_abs_path(path: &str) -> String {
     }
 }
 
+fn strip_windows_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", rest)
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
 fn path_is_under(path: &str, base: &str) -> bool {
     let p = clean_abs_path(path);
     let b = clean_abs_path(base);
@@ -111,7 +121,12 @@ fn path_is_under(path: &str, base: &str) -> bool {
 
 fn nas_subfolders_for_key(base: &str, dev_key: &str, mounts: &[MountEntry]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    let prefix = format!("{}/", clean_abs_path(base));
+    let clean_base = clean_abs_path(base);
+    let prefix = if clean_base == "/" {
+        "/".to_string()
+    } else {
+        format!("{}/", clean_base)
+    };
     for entry in mounts {
         if entry.major_minor != dev_key {
             continue;
@@ -165,16 +180,13 @@ fn base_dir_canonical(base_dir: &Path) -> String {
     clean_abs_path(&canon.to_string_lossy())
 }
 
-fn build_new_bind_plan(disk_mount: &str, base_dir: &Path, folder_name: &str) -> Result<NewBindPlan, String> {
-    if !is_linux_host() {
-        return Err("Multi-disk share placement is only supported on Linux hosts.".to_string());
-    }
-    if !is_safe_disk_folder(folder_name) || folder_name.contains('/') || folder_name.contains('\\') {
-        return Err("Invalid folder name.".to_string());
-    }
+fn validate_linux_target_mount(disk_mount: &str, base_dir: &Path) -> Result<(String, String, Vec<MountEntry>), String> {
     let mount_raw = disk_mount.trim();
-    if mount_raw.is_empty() || !mount_raw.starts_with('/') {
-        return Err("Target disk mount must be an absolute path.".to_string());
+    if mount_raw.is_empty()
+        || !mount_raw.starts_with('/')
+        || mount_raw.chars().any(|c| c.is_control())
+    {
+        return Err("Target disk mount must be a valid absolute path.".to_string());
     }
     let mount_canon = std::fs::canonicalize(mount_raw)
         .map_err(|_| format!("Target disk mount '{}' does not exist.", mount_raw))?;
@@ -206,6 +218,17 @@ fn build_new_bind_plan(disk_mount: &str, base_dir: &Path, folder_name: &str) -> 
             return Err("Target disk is on the same filesystem as NAS Root; use NAS Root instead.".to_string());
         }
     }
+    Ok((clean_mount, base_str, mounts))
+}
+
+fn build_new_bind_plan(disk_mount: &str, base_dir: &Path, folder_name: &str) -> Result<NewBindPlan, String> {
+    if !is_linux_host() {
+        return Err("Multi-disk share placement is only supported on Linux hosts.".to_string());
+    }
+    if !is_safe_disk_folder(folder_name) || folder_name.contains('/') || folder_name.contains('\\') {
+        return Err("Invalid folder name.".to_string());
+    }
+    let (clean_mount, base_str, mounts) = validate_linux_target_mount(disk_mount, base_dir)?;
 
     let src_dir = format!("{}/{}", clean_mount, folder_name);
     let dst_dir = format!("{}/{}", base_str, folder_name);
@@ -325,9 +348,12 @@ fn remove_fstab_line(use_sudo: bool, line: &str) {
     }
 }
 
-fn cleanup_new_bind_dirs(src: &str, dst: &str) {
-    let _ = std::fs::remove_dir(dst);
-    let _ = std::fs::remove_dir(src);
+fn cleanup_new_bind_dirs(use_sudo: bool, src: &str, dst: &str) {
+    for p in [dst, src] {
+        if std::fs::remove_dir(p).is_err() && use_sudo {
+            let _ = run_priv(true, "rmdir", &[p], None);
+        }
+    }
 }
 
 pub fn create_new_share_on_disk(disk_mount: &str, base_dir: &Path, folder_name: &str) -> Result<Value, String> {
@@ -355,11 +381,11 @@ pub fn create_new_share_on_disk(disk_mount: &str, base_dir: &Path, folder_name: 
     match run_priv(use_sudo, "mkdir", &[&plan.dst_dir], None) {
         Ok((0, _, _)) => {}
         Ok((_, _, err)) => {
-            cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+            cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
             return Err(format!("mkdir '{}' failed: {}", plan.dst_dir, err.trim()));
         }
         Err(e) => {
-            cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+            cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
             return Err(e);
         }
     }
@@ -369,22 +395,24 @@ pub fn create_new_share_on_disk(disk_mount: &str, base_dir: &Path, folder_name: 
         {
             use std::os::unix::fs::PermissionsExt;
             for p in [&plan.src_dir, &plan.dst_dir] {
-                let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o775));
+                if std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o775)).is_err() && use_sudo {
+                    let _ = run_priv(true, "chmod", &["775", p], None);
+                }
             }
         }
     } else {
-        cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+        cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
         return Err(format!("chown '{}:{}' failed.", owner, group));
     }
 
     match run_priv(use_sudo, "mount", &["--bind", &plan.src_dir, &plan.dst_dir], None) {
         Ok((0, _, _)) => {}
         Ok((_, _, err)) => {
-            cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+            cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
             return Err(format!("mount --bind failed: {}", err.trim()));
         }
         Err(e) => {
-            cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+            cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
             return Err(e);
         }
     }
@@ -392,17 +420,19 @@ pub fn create_new_share_on_disk(disk_mount: &str, base_dir: &Path, folder_name: 
     let mounts_after = read_mountinfo();
     if !mounts_after.iter().any(|e| e.mount_point == plan.dst_dir) {
         let _ = run_priv(use_sudo, "umount", &[&plan.dst_dir], None);
-        cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+        cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
         return Err(format!("Bind mount verification failed for '{}'.", plan.dst_dir));
     }
 
-    let original_fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+    let original_fstab = std::fs::read_to_string("/etc/fstab").ok();
     let backup_path = match append_fstab_line(use_sudo, &plan.fstab_line) {
         Ok(b) => b,
         Err(e) => {
-            restore_fstab(use_sudo, &original_fstab);
+            if let Some(ref orig) = original_fstab {
+                restore_fstab(use_sudo, orig);
+            }
             let _ = run_priv(use_sudo, "umount", &[&plan.dst_dir], None);
-            cleanup_new_bind_dirs(&plan.src_dir, &plan.dst_dir);
+            cleanup_new_bind_dirs(use_sudo, &plan.src_dir, &plan.dst_dir);
             return Err(e);
         }
     };
@@ -438,13 +468,18 @@ pub fn rollback_new_share_on_disk(
     let dst_dir = format!("{}/{}", base_str, folder_name);
     let _ = run_priv(use_sudo, "umount", &[&dst_dir], None);
     remove_fstab_line(use_sudo, fstab_line);
-    cleanup_new_bind_dirs(&src_dir, &dst_dir);
+    cleanup_new_bind_dirs(use_sudo, &src_dir, &dst_dir);
 }
 
 /// Resolve which canonical storage disk/mount backs a share path.
 pub fn resolve_share_disk(base_dir: &Path, rel_path: &str) -> (String, String, String) {
     let (disk_list, _) = inspect_host_disks(base_dir);
-    let base_str = base_dir_canonical(base_dir);
+    let base_canon = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+    let base_str = if is_linux_host() {
+        clean_abs_path(&base_canon.to_string_lossy())
+    } else {
+        strip_windows_verbatim(&base_canon.to_string_lossy())
+    };
     let rel = rel_path.replace('\\', "/").trim_matches('/').to_string();
     let abs = if rel.is_empty() {
         base_dir.to_path_buf()
@@ -452,7 +487,11 @@ pub fn resolve_share_disk(base_dir: &Path, rel_path: &str) -> (String, String, S
         base_dir.join(&rel)
     };
     let canon = std::fs::canonicalize(&abs).unwrap_or(abs);
-    let canon_str = clean_abs_path(&canon.to_string_lossy());
+    let canon_str = if is_linux_host() {
+        clean_abs_path(&canon.to_string_lossy())
+    } else {
+        strip_windows_verbatim(&canon.to_string_lossy())
+    };
 
     if is_linux_host() {
         let mounts = read_mountinfo();
@@ -485,7 +524,15 @@ pub fn resolve_share_disk(base_dir: &Path, rel_path: &str) -> (String, String, S
             continue;
         }
         let mp_low = mp.to_lowercase();
-        if canon_low.starts_with(&mp_low) && best.as_ref().is_none_or(|b| mp.len() > b.0) {
+        let matches_mp = canon_low == mp_low
+            || (canon_low.starts_with(&mp_low)
+                && (mp_low.ends_with('/')
+                    || mp_low.ends_with('\\')
+                    || canon_low
+                        .as_bytes()
+                        .get(mp_low.len())
+                        .is_some_and(|&b| b == b'/' || b == b'\\')));
+        if matches_mp && best.as_ref().is_none_or(|b| mp.len() > b.0) {
             best = Some((
                 mp.len(),
                 d["kind"].as_str().unwrap_or("Disk").to_string(),
@@ -545,6 +592,15 @@ impl DiskMigrationManager {
             }
         }
     }
+
+    pub fn has_active_job_for_folder(&self, folder_name: &str) -> bool {
+        if let Ok(map) = self.jobs.lock() {
+            return map.values().any(|j| {
+                j.state == "running" && j.folder_name.eq_ignore_ascii_case(folder_name)
+            });
+        }
+        false
+    }
 }
 
 pub fn is_safe_disk_folder(name: &str) -> bool {
@@ -558,7 +614,11 @@ pub fn is_safe_disk_folder(name: &str) -> bool {
 }
 
 pub fn fstab_escape(path: &str) -> String {
-    path.replace(' ', "\\040")
+    path.replace('\\', "\\134")
+        .replace(' ', "\\040")
+        .replace('\t', "\\011")
+        .replace('\n', "\\012")
+        .replace('\r', "\\015")
 }
 
 pub fn build_bind_mount_snippet(disk_mount: &str, base_dir: &Path, folder_name: &str, run_user: &str) -> Value {
@@ -638,17 +698,28 @@ pub fn read_linux_power_info() -> Option<Value> {
 fn detect_disk_kind_label(device: &str, sysinfo_kind: sysinfo::DiskKind) -> String {
     if is_linux_host() {
         if let Some(dev_name) = device.strip_prefix("/dev/") {
-            let base_dev: String = dev_name
-                .trim_end_matches(|c: char| c.is_ascii_digit())
-                .trim_end_matches('p')
-                .to_string();
-            let rota_path = format!("/sys/block/{}/queue/rotational", base_dev);
-            if let Ok(raw) = std::fs::read_to_string(&rota_path) {
-                return if raw.trim() == "1" {
-                    "HDD".to_string()
-                } else {
-                    "SSD".to_string()
-                };
+            let mut candidates: Vec<String> = Vec::with_capacity(2);
+            candidates.push(dev_name.to_string());
+            if dev_name.starts_with("nvme") || dev_name.starts_with("mmcblk") || dev_name.starts_with("loop") {
+                let stripped = dev_name.trim_end_matches(|c: char| c.is_ascii_digit());
+                if stripped.len() < dev_name.len() && stripped.ends_with('p') {
+                    candidates.push(stripped[..stripped.len() - 1].to_string());
+                }
+            } else {
+                let stripped = dev_name.trim_end_matches(|c: char| c.is_ascii_digit());
+                if !stripped.is_empty() && stripped != dev_name {
+                    candidates.push(stripped.to_string());
+                }
+            }
+            for base_dev in candidates {
+                let rota_path = format!("/sys/block/{}/queue/rotational", base_dev);
+                if let Ok(raw) = std::fs::read_to_string(&rota_path) {
+                    return if raw.trim() == "1" {
+                        "HDD".to_string()
+                    } else {
+                        "SSD".to_string()
+                    };
+                }
             }
         }
     }
@@ -663,6 +734,7 @@ pub fn inspect_host_disks(base_dir: &Path) -> (Vec<Value>, Vec<Value>) {
     let disks = Disks::new_with_refreshed_list();
     let gb = 1024.0 * 1024.0 * 1024.0;
     let canon_base = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+    let canon_base_win = strip_windows_verbatim(&canon_base.to_string_lossy());
     let base_str = clean_abs_path(&canon_base.to_string_lossy());
     let skip_prefixes = ["/snap", "/boot", "/run", "/sys", "/proc", "/dev", "/var/lib/docker"];
     let mounts = if is_linux_host() { read_mountinfo() } else { Vec::new() };
@@ -726,7 +798,7 @@ pub fn inspect_host_disks(base_dir: &Path) -> (Vec<Value>, Vec<Value>) {
         let is_root = if is_linux_host() {
             path_is_under(&base_str, &clean_abs_path(&mp_canon))
         } else {
-            canon_base.starts_with(d.mount_point())
+            Path::new(&canon_base_win).starts_with(d.mount_point())
         };
         let nas_subfolders = if is_linux_host() {
             nas_subfolders_for_key(&base_str, &dev_key, &mounts)
@@ -804,24 +876,36 @@ pub fn apply_linux_bind_mount(disk_mount: &str, base_dir: &Path, folder_name: &s
     if !is_linux_host() {
         return json!({"success": false, "message": "Bind mount apply is only supported on Linux hosts."});
     }
-    if !is_safe_disk_folder(folder_name) {
+    if !is_safe_disk_folder(folder_name) || folder_name.contains('/') || folder_name.contains('\\') {
         return json!({"success": false, "message": "Invalid folder name."});
     }
+    let (clean_mount, base_str, _) = match validate_linux_target_mount(disk_mount, base_dir) {
+        Ok(v) => v,
+        Err(msg) => return json!({"success": false, "message": msg}),
+    };
     let is_root = is_root_user();
     let use_sudo = !is_root && has_passwordless_sudo();
     if !is_root && !use_sudo {
         return json!({"success": false, "message": "Requires root or passwordless sudo for mount/mkdir/chown."});
     }
 
-    let (owner_opt, group_opt) = detect_dir_owner_group(base_dir);
+    let (owner_opt, group_opt) = detect_dir_owner_group(Path::new(&base_str));
     let owner = owner_opt.unwrap_or_else(|| "root".into());
     let group = group_opt.unwrap_or_else(|| owner.clone());
-    let src_dir = format!("{}/{}", disk_mount.trim_end_matches('/'), folder_name);
-    let dst_dir = format!("{}/{}", base_dir.to_string_lossy().trim_end_matches('/'), folder_name);
+    let src_dir = format!("{}/{}", clean_mount, folder_name);
+    let dst_dir = format!("{}/{}", base_str, folder_name);
 
-    let _ = run_priv(use_sudo, "mkdir", &["-p", &src_dir, &dst_dir], None);
+    match run_priv(use_sudo, "mkdir", &["-p", &src_dir, &dst_dir], None) {
+        Ok((0, _, _)) => {}
+        Ok((_, _, err)) => return json!({"success": false, "message": format!("mkdir failed: {}", err.trim())}),
+        Err(e) => return json!({"success": false, "message": e}),
+    }
     let chown_spec = format!("{}:{}", owner, group);
-    let _ = run_priv(use_sudo, "chown", &["-R", &chown_spec, &src_dir, &dst_dir], None);
+    match run_priv(use_sudo, "chown", &["-R", &chown_spec, &src_dir, &dst_dir], None) {
+        Ok((0, _, _)) => {}
+        Ok((_, _, err)) => return json!({"success": false, "message": format!("chown failed: {}", err.trim())}),
+        Err(e) => return json!({"success": false, "message": e}),
+    }
 
     match run_priv(use_sudo, "mount", &["--bind", &src_dir, &dst_dir], None) {
         Ok((0, _, _)) => {}
@@ -830,14 +914,30 @@ pub fn apply_linux_bind_mount(disk_mount: &str, base_dir: &Path, folder_name: &s
     }
 
     let fstab_line = format!("{} {} none bind,nofail 0 0", fstab_escape(&src_dir), fstab_escape(&dst_dir));
-    let cur_fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
-    if !cur_fstab.contains(&fstab_line) {
+    let cur_fstab = match std::fs::read_to_string("/etc/fstab") {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = run_priv(use_sudo, "umount", &[&dst_dir], None);
+            return json!({"success": false, "message": format!("Cannot read /etc/fstab: {}", e)});
+        }
+    };
+    if !cur_fstab.lines().any(|l| l.trim() == fstab_line) {
         let _ = run_priv(use_sudo, "cp", &["-f", "/etc/fstab", "/etc/fstab.wfs.bak"], None);
-        let new_fstab = format!("{}\n{}\n", cur_fstab.trim_end(), fstab_line);
+        let new_fstab = if cur_fstab.trim_end().is_empty() {
+            format!("{}\n", fstab_line)
+        } else {
+            format!("{}\n{}\n", cur_fstab.trim_end(), fstab_line)
+        };
         let tmp = std::env::temp_dir().join(format!("wfs_fstab_{}", uuid::Uuid::new_v4().simple()));
-        if std::fs::write(&tmp, &new_fstab).is_ok() {
-            let _ = run_priv(use_sudo, "cp", &["-f", &tmp.to_string_lossy(), "/etc/fstab"], None);
-            let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = std::fs::write(&tmp, &new_fstab) {
+            return json!({"success": false, "message": format!("Failed to stage /etc/fstab: {}", e)});
+        }
+        let cp_res = run_priv(use_sudo, "cp", &["-f", &tmp.to_string_lossy(), "/etc/fstab"], None);
+        let _ = std::fs::remove_file(&tmp);
+        match cp_res {
+            Ok((0, _, _)) => {}
+            Ok((_, _, err)) => return json!({"success": false, "message": format!("Failed to update /etc/fstab: {}", err.trim())}),
+            Err(e) => return json!({"success": false, "message": e}),
         }
     }
 
@@ -856,16 +956,42 @@ pub fn start_migration_job(
     base_dir: std::path::PathBuf,
     folder_name: String,
 ) -> Value {
-    if !is_safe_disk_folder(&folder_name) {
+    if direction != "to_disk" && direction != "to_root" {
+        return json!({"success": false, "message": "Invalid migration direction (expected 'to_disk' or 'to_root')."});
+    }
+    if !is_safe_disk_folder(&folder_name) || folder_name.contains('/') || folder_name.contains('\\') {
         return json!({"success": false, "message": "Invalid folder name."});
     }
     if !is_linux_host() {
         return json!({"success": false, "message": "Multi-disk bind-mount migration is only supported on Linux hosts."});
     }
+    let clean_mount = if direction == "to_disk" {
+        match validate_linux_target_mount(&disk_mount, &base_dir) {
+            Ok((m, _, _)) => m,
+            Err(msg) => return json!({"success": false, "message": msg}),
+        }
+    } else {
+        let mount_raw = disk_mount.trim();
+        if mount_raw.is_empty() || !mount_raw.starts_with('/') || mount_raw.chars().any(|c| c.is_control()) {
+            return json!({"success": false, "message": "Target disk mount must be a valid absolute path."});
+        }
+        let Ok(mount_canon) = std::fs::canonicalize(mount_raw) else {
+            return json!({"success": false, "message": format!("Target disk mount '{}' does not exist.", mount_raw)});
+        };
+        let cm = clean_abs_path(&mount_canon.to_string_lossy());
+        let bs = base_dir_canonical(&base_dir);
+        if cm == bs || path_is_under(&bs, &cm) || path_is_under(&cm, &bs) {
+            return json!({"success": false, "message": "Target disk mount must be outside the NAS root."});
+        }
+        cm
+    };
     let is_root = is_root_user();
     let use_sudo = !is_root && has_passwordless_sudo();
     if !is_root && !use_sudo {
         return json!({"success": false, "message": "Passwordless sudo or root privileges required for disk migration."});
+    }
+    if manager.has_active_job_for_folder(&folder_name) {
+        return json!({"success": false, "message": format!("A migration job for '{}' is already running.", folder_name)});
     }
 
     let job_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
@@ -873,7 +999,7 @@ pub fn start_migration_job(
         id: job_id.clone(),
         direction: direction.clone(),
         folder_name: folder_name.clone(),
-        disk_mount: disk_mount.clone(),
+        disk_mount: clean_mount.clone(),
         state: "running".into(),
         step: "Initializing migration...".into(),
         percent: 5,
@@ -886,8 +1012,9 @@ pub fn start_migration_job(
     let mgr_c = manager.clone();
     let jid_c = job_id.clone();
     tokio::task::spawn_blocking(move || {
-        let dst_in_nas = format!("{}/{}", base_dir.to_string_lossy().trim_end_matches('/'), folder_name);
-        let hdd_path = format!("{}/{}", disk_mount.trim_end_matches('/'), folder_name);
+        let base_str = base_dir_canonical(&base_dir);
+        let dst_in_nas = format!("{}/{}", base_str, folder_name);
+        let hdd_path = format!("{}/{}", clean_mount, folder_name);
 
         if direction == "to_root" {
             // HDD -> SSD: unmount -> remove fstab line -> copy back -> keep HDD backup safe!
@@ -895,24 +1022,72 @@ pub fn start_migration_job(
                 j.step = "Unmounting bind mount...".into();
                 j.percent = 25;
             });
-            let _ = run_priv(use_sudo, "umount", &[&dst_in_nas], None);
-            let cur_fstab = std::fs::read_to_string("/etc/fstab").unwrap_or_default();
+            if is_linux_mount_point(Path::new(&dst_in_nas)) {
+                match run_priv(use_sudo, "umount", &[&dst_in_nas], None) {
+                    Ok((0, _, _)) => {}
+                    Ok((_, _, err)) => {
+                        mgr_c.update(&jid_c, |j| {
+                            j.state = "error".into();
+                            j.error = Some(err.trim().to_string());
+                            j.message = "Failed to unmount bind mount (share may be busy).".into();
+                        });
+                        return;
+                    }
+                    Err(e) => {
+                        mgr_c.update(&jid_c, |j| {
+                            j.state = "error".into();
+                            j.error = Some(e);
+                            j.message = "Failed to unmount bind mount.".into();
+                        });
+                        return;
+                    }
+                }
+            }
+            let escaped_dst = fstab_escape(&dst_in_nas);
+            let cur_fstab = match std::fs::read_to_string("/etc/fstab") {
+                Ok(s) => s,
+                Err(e) => {
+                    mgr_c.update(&jid_c, |j| {
+                        j.state = "error".into();
+                        j.error = Some(e.to_string());
+                        j.message = "Cannot read /etc/fstab.".into();
+                    });
+                    return;
+                }
+            };
             let filtered: Vec<&str> = cur_fstab
                 .lines()
-                .filter(|l| !l.contains(&fstab_escape(&dst_in_nas)))
+                .filter(|l| {
+                    let t = l.trim();
+                    if t.is_empty() || t.starts_with('#') {
+                        return true;
+                    }
+                    t.split_whitespace().nth(1) != Some(escaped_dst.as_str())
+                })
                 .collect();
-            let _ = run_priv(use_sudo, "cp", &["-f", "/etc/fstab", "/etc/fstab.wfs.bak"], None);
-            let tmp = std::env::temp_dir().join(format!("wfs_fstab_rev_{}", jid_c));
-            if std::fs::write(&tmp, format!("{}\n", filtered.join("\n"))).is_ok() {
-                let _ = run_priv(use_sudo, "cp", &["-f", &tmp.to_string_lossy(), "/etc/fstab"], None);
-                let _ = std::fs::remove_file(&tmp);
+            if filtered.len() != cur_fstab.lines().count() {
+                let _ = run_priv(use_sudo, "cp", &["-f", "/etc/fstab", "/etc/fstab.wfs.bak"], None);
+                let tmp = std::env::temp_dir().join(format!("wfs_fstab_rev_{}", jid_c));
+                if std::fs::write(&tmp, format!("{}\n", filtered.join("\n").trim_end())).is_ok() {
+                    let _ = run_priv(use_sudo, "cp", &["-f", &tmp.to_string_lossy(), "/etc/fstab"], None);
+                    let _ = std::fs::remove_file(&tmp);
+                }
             }
 
             mgr_c.update(&jid_c, |j| {
                 j.step = "Copying files back to SSD NAS root (HDD backup preserved)...".into();
                 j.percent = 60;
             });
-            let _ = run_priv(use_sudo, "mkdir", &["-p", &dst_in_nas], None);
+            if let Ok((rc, _, err)) = run_priv(use_sudo, "mkdir", &["-p", &dst_in_nas], None) {
+                if rc != 0 {
+                    mgr_c.update(&jid_c, |j| {
+                        j.state = "error".into();
+                        j.error = Some(err.trim().to_string());
+                        j.message = "Failed to create destination folder in NAS root.".into();
+                    });
+                    return;
+                }
+            }
             match run_priv(use_sudo, "cp", &["-a", &format!("{}/.", hdd_path), &dst_in_nas], None) {
                 Ok((0, _, _)) => mgr_c.update(&jid_c, |j| {
                     j.state = "done".into();
@@ -931,21 +1106,57 @@ pub fn start_migration_job(
                 Err(e) => mgr_c.update(&jid_c, |j| {
                     j.state = "error".into();
                     j.error = Some(e);
+                    j.message = "Copy back to SSD failed.".into();
                 }),
             }
         } else {
             // SSD -> HDD: safe copy -> verify -> bind mount + fstab
+            if is_linux_mount_point(Path::new(&dst_in_nas)) {
+                mgr_c.update(&jid_c, |j| {
+                    j.state = "error".into();
+                    j.error = Some(format!("'{}' is already a bind mount.", dst_in_nas));
+                    j.message = "Folder is already bind-mounted to an external disk.".into();
+                });
+                return;
+            }
             mgr_c.update(&jid_c, |j| {
                 j.step = "Copying data from SSD to target disk...".into();
                 j.percent = 40;
             });
-            let _ = run_priv(use_sudo, "mkdir", &["-p", &hdd_path], None);
+            match run_priv(use_sudo, "mkdir", &["-p", &hdd_path], None) {
+                Ok((0, _, _)) => {}
+                Ok((_, _, err)) => {
+                    mgr_c.update(&jid_c, |j| {
+                        j.state = "error".into();
+                        j.error = Some(err.trim().to_string());
+                        j.message = "Failed to prepare target disk directory.".into();
+                    });
+                    return;
+                }
+                Err(e) => {
+                    mgr_c.update(&jid_c, |j| {
+                        j.state = "error".into();
+                        j.error = Some(e);
+                        j.message = "Failed to prepare target disk directory.".into();
+                    });
+                    return;
+                }
+            }
             if Path::new(&dst_in_nas).is_dir() {
-                if let Ok((rc, _, err)) = run_priv(use_sudo, "cp", &["-a", &format!("{}/.", dst_in_nas), &hdd_path], None) {
-                    if rc != 0 {
+                match run_priv(use_sudo, "cp", &["-a", &format!("{}/.", dst_in_nas), &hdd_path], None) {
+                    Ok((0, _, _)) => {}
+                    Ok((_, _, err)) => {
                         mgr_c.update(&jid_c, |j| {
                             j.state = "error".into();
                             j.error = Some(err.trim().to_string());
+                            j.message = "Copy to target disk failed.".into();
+                        });
+                        return;
+                    }
+                    Err(e) => {
+                        mgr_c.update(&jid_c, |j| {
+                            j.state = "error".into();
+                            j.error = Some(e);
                             j.message = "Copy to target disk failed.".into();
                         });
                         return;
@@ -956,7 +1167,7 @@ pub fn start_migration_job(
                 j.step = "Binding disk folder into NAS root & updating /etc/fstab...".into();
                 j.percent = 80;
             });
-            let res = apply_linux_bind_mount(&disk_mount, &base_dir, &folder_name);
+            let res = apply_linux_bind_mount(&clean_mount, &base_dir, &folder_name);
             if res["success"].as_bool().unwrap_or(false) {
                 mgr_c.update(&jid_c, |j| {
                     j.state = "done".into();

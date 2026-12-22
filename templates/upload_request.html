@@ -182,17 +182,22 @@
         const progressDetail = document.getElementById('progressDetail');
 
         let selectedFiles = [];
+        let isUploading = false;
         const CHUNK_SIZE = 5 * 1024 * 1024;
 
         // Trigger file browse on click
-        dropzone.addEventListener('click', () => fileInput.click());
+        dropzone.addEventListener('click', () => {
+            if (!isUploading) fileInput.click();
+        });
 
-        fileInput.addEventListener('change', handleFilesSelect);
+        fileInput.addEventListener('change', () => {
+            if (!isUploading) handleFilesSelect(fileInput.files);
+        });
 
         // Drag and Drop Events
         dropzone.addEventListener('dragover', (e) => {
             e.preventDefault();
-            dropzone.classList.add('dragover');
+            if (!isUploading) dropzone.classList.add('dragover');
         });
 
         dropzone.addEventListener('dragleave', () => {
@@ -202,15 +207,17 @@
         dropzone.addEventListener('drop', (e) => {
             e.preventDefault();
             dropzone.classList.remove('dragover');
-            if (e.dataTransfer.files.length) {
-                fileInput.files = e.dataTransfer.files;
-                handleFilesSelect();
+            if (isUploading) return;
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                try { fileInput.files = e.dataTransfer.files; } catch (_) {}
+                handleFilesSelect(e.dataTransfer.files);
             }
         });
 
-        function handleFilesSelect() {
-            if (fileInput.files.length > 0) {
-                selectedFiles = Array.from(fileInput.files);
+        function handleFilesSelect(fileList) {
+            const list = fileList || fileInput.files;
+            if (list && list.length > 0) {
+                selectedFiles = Array.from(list);
                 renderFilesList();
                 btnStartUpload.disabled = false;
                 btnStartUpload.className = "btn-gradient w-full text-white font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2";
@@ -270,14 +277,19 @@
         }
 
         btnStartUpload.addEventListener('click', async () => {
-            if (!selectedFiles || selectedFiles.length === 0) return;
+            if (isUploading || !selectedFiles || selectedFiles.length === 0) return;
 
+            isUploading = true;
+            fileInput.disabled = true;
+            dropzone.classList.add('opacity-60', 'pointer-events-none');
             btnStartUpload.disabled = true;
             btnStartUpload.classList.add('opacity-50', 'cursor-not-allowed');
             progressContainer.classList.remove('hidden');
 
+            let activeIdx = -1;
             try {
                 for (let i = 0; i < selectedFiles.length; i++) {
+                    activeIdx = i;
                     const isLastFile = (i === selectedFiles.length - 1);
                     const statusBadge = document.getElementById(`guest-file-status-${i}`);
                     if (statusBadge) {
@@ -296,10 +308,21 @@
                     ? selectedFiles[0].name 
                     : `${selectedFiles.length} files uploaded successfully`;
             } catch(err) {
-                alert("Upload error: " + err);
+                if (activeIdx >= 0) {
+                    const failedBadge = document.getElementById(`guest-file-status-${activeIdx}`);
+                    if (failedBadge) {
+                        failedBadge.className = "text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-medium flex items-center gap-1";
+                        failedBadge.innerHTML = '<i class="bi bi-exclamation-circle"></i> Failed';
+                    }
+                }
+                alert("Upload error: " + (err && err.message ? err.message : err));
                 btnStartUpload.disabled = false;
                 btnStartUpload.classList.remove('opacity-50', 'cursor-not-allowed');
                 progressContainer.classList.add('hidden');
+            } finally {
+                isUploading = false;
+                fileInput.disabled = false;
+                dropzone.classList.remove('opacity-60', 'pointer-events-none');
             }
         });
 
@@ -326,10 +349,20 @@
                     formData.append('is_last_file', isLastFile ? '1' : '0');
 
                     const xhr = new XMLHttpRequest();
-                    xhr.open('POST', `/upload_request/{{ token }}/chunk`, true);
+                    xhr.open('POST', `/upload_request/{{ token | urlencode }}/chunk`, true);
 
                     xhr.onload = function() {
                         if (xhr.status === 200) {
+                            let resp = null;
+                            try {
+                                resp = JSON.parse(xhr.responseText || '{}');
+                            } catch (_) {
+                                resp = { success: true };
+                            }
+                            if (resp && resp.success === false) {
+                                reject(resp.message || 'Upload failed');
+                                return;
+                            }
                             currentChunk++;
                             const uploadedSize = Math.min(currentChunk * CHUNK_SIZE, file.size);
                             updateProgress(uploadedSize, file.size);
@@ -351,6 +384,12 @@
 
                     xhr.onerror = function() {
                         reject('Network connection error during upload');
+                    };
+                    xhr.onabort = function() {
+                        reject('Upload was aborted');
+                    };
+                    xhr.ontimeout = function() {
+                        reject('Upload timed out');
                     };
 
                     xhr.send(formData);

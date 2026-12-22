@@ -217,8 +217,9 @@ impl Database {
 
     /// Initialize all 8 tables (idempotent) and seed defaults if empty.
     pub fn init_and_migrate(&self, default_shared_dir: &str, default_port: &str) -> DbResult<()> {
-        let conn = self.lock()?;
-        conn.execute_batch(
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
@@ -310,7 +311,7 @@ impl Database {
         // Safe incremental column migration for older Python DBs
         let mut has_quota_col = false;
         {
-            let mut stmt = conn.prepare("PRAGMA table_info(shares)")?;
+            let mut stmt = tx.prepare("PRAGMA table_info(shares)")?;
             let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
             for c in cols.flatten() {
                 if c == "quota_gb" {
@@ -320,7 +321,7 @@ impl Database {
             }
         }
         if !has_quota_col {
-            conn.execute(
+            tx.execute(
                 "ALTER TABLE shares ADD COLUMN quota_gb REAL NOT NULL DEFAULT 0",
                 [],
             )?;
@@ -330,7 +331,7 @@ impl Database {
         let legacy_allowed =
             ".txt,.jpg,.png,.pdf,.exe,.dll,.mp4,.7z,.zip,.rar,.xls,.xlsx,.docx";
         let default_allowed = ".txt,.jpg,.jpeg,.png,.gif,.webp,.pdf,.exe,.dll,.mp4,.mov,.mkv,.avi,.webm,.mp3,.wav,.ogg,.flac,.7z,.zip,.rar,.xls,.xlsx,.docx,.md,.csv,.json,.log,.yml,.yaml,.ini,.conf";
-        let existing_allowed: Option<String> = conn
+        let existing_allowed: Option<String> = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = 'allowed_extensions'",
                 [],
@@ -338,7 +339,7 @@ impl Database {
             )
             .optional()?;
         if existing_allowed.as_deref().map(str::trim) == Some(legacy_allowed) {
-            conn.execute(
+            tx.execute(
                 "UPDATE settings SET value = ?1 WHERE key = 'allowed_extensions'",
                 params![default_allowed],
             )?;
@@ -346,7 +347,7 @@ impl Database {
 
         // Seed default settings if empty
         let settings_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))?;
+            tx.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))?;
         if settings_count == 0 {
             let defaults = [
                 ("host", "0.0.0.0"),
@@ -365,11 +366,11 @@ impl Database {
                 ("beszel_password", ""),
             ];
             for (k, v) in defaults {
-                conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", params![k, v])?;
+                tx.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", params![k, v])?;
             }
         }
 
-        let configured_login_pin: String = conn
+        let configured_login_pin: String = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = 'login_pin'",
                 [],
@@ -388,8 +389,9 @@ impl Database {
                 generated
             };
             let hashed = hash_password(&raw_pw);
-            conn.execute(
-                "UPDATE settings SET value = ?1 WHERE key = 'login_pin'",
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES ('login_pin', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![hashed],
             )?;
             hashed
@@ -398,7 +400,7 @@ impl Database {
         };
         // Replace empty or legacy default PINs (1234/5678) on fresh/upgraded databases.
         for (key, legacy_default) in [("upload_pin", "1234"), ("edit_pin", "5678")] {
-            let current: String = conn
+            let current: String = tx
                 .query_row(
                     "SELECT value FROM settings WHERE key = ?1",
                     params![key],
@@ -409,7 +411,7 @@ impl Database {
             if current.trim().is_empty() || verify_password(legacy_default, &current) {
                 let raw_pin = generate_numeric_pin();
                 let hashed = hash_password(&raw_pin);
-                conn.execute(
+                tx.execute(
                     "INSERT INTO settings (key, value) VALUES (?1, ?2)
                      ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     params![key, hashed],
@@ -418,7 +420,7 @@ impl Database {
             }
         }
 
-        let configured_dir: String = conn
+        let configured_dir: String = tx
             .query_row(
                 "SELECT value FROM settings WHERE key = 'directory'",
                 [],
@@ -430,7 +432,7 @@ impl Database {
         let now = now_timestamp();
 
         // Seed default admin account if missing
-        let admin_exists: Option<i64> = conn
+        let admin_exists: Option<i64> = tx
             .query_row("SELECT id FROM users WHERE username = 'admin'", [], |r| {
                 r.get(0)
             })
@@ -444,7 +446,7 @@ impl Database {
             } else {
                 hash_password(&login_pin)
             };
-            conn.execute(
+            tx.execute(
                 "INSERT INTO users (
                     username, display_name, password_hash, role, is_active,
                     can_download, can_upload, can_edit_delete, can_share_link,
@@ -454,14 +456,15 @@ impl Database {
             )?;
         }
         // Seed default Shared Root if shares table is empty
-        let share_count: i64 = conn.query_row("SELECT COUNT(*) FROM shares", [], |r| r.get(0))?;
+        let share_count: i64 = tx.query_row("SELECT COUNT(*) FROM shares", [], |r| r.get(0))?;
         if share_count == 0 && !configured_dir.is_empty() {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO shares (name, path, description, enable_samba, enable_web, read_only, browseable, recycle_bin, quota_gb, created_at)
                  VALUES ('Shared Root', '', 'Default shared storage root', 0, 1, 0, 1, 1, 0, ?1)",
                 params![now],
             )?;
         }
+        tx.commit()?;
         drop(conn);
         if !bootstrap_lines.is_empty() {
             if let Some(ref db_file) = self.path {
@@ -694,11 +697,9 @@ impl Database {
         let conn = self.lock()?;
         let act = action_filter.trim().to_uppercase();
         let q = search_q.trim().to_lowercase();
-        let mut stmt = conn.prepare(
-            "SELECT id, ts, action, actor, ip, COALESCE(target, ''), COALESCE(details, ''), COALESCE(status, 'success')
-             FROM audit_logs ORDER BY id DESC LIMIT 2000",
-        )?;
-        let rows = stmt.query_map([], |r| {
+        let max_rows = limit.clamp(1, 2000) as usize;
+
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<AuditLogEntry> {
             Ok(AuditLogEntry {
                 id: r.get(0)?,
                 ts: r.get(1)?,
@@ -709,20 +710,39 @@ impl Database {
                 details: r.get(6)?,
                 status: r.get(7)?,
             })
-        })?;
+        };
 
-        let mut matched = Vec::new();
+        let mut matched = Vec::with_capacity(max_rows.min(256));
+        let mut total: i64 = 0;
+
+        let (sql, exact_act): (&str, Option<&str>) = if act.is_empty() || act == "ALL" {
+            (
+                "SELECT id, ts, action, actor, ip, COALESCE(target, ''), COALESCE(details, ''), COALESCE(status, 'success')
+                 FROM audit_logs ORDER BY id DESC",
+                None,
+            )
+        } else if act == "LINK" {
+            (
+                "SELECT id, ts, action, actor, ip, COALESCE(target, ''), COALESCE(details, ''), COALESCE(status, 'success')
+                 FROM audit_logs WHERE UPPER(action) LIKE 'LINK%' ORDER BY id DESC",
+                None,
+            )
+        } else {
+            (
+                "SELECT id, ts, action, actor, ip, COALESCE(target, ''), COALESCE(details, ''), COALESCE(status, 'success')
+                 FROM audit_logs WHERE UPPER(action) = ?1 ORDER BY id DESC",
+                Some(act.as_str()),
+            )
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let rows = match exact_act {
+            Some(a) => stmt.query_map(params![a], map_row)?,
+            None => stmt.query_map([], map_row)?,
+        };
+
         for r in rows {
             let entry = r?;
-            if !act.is_empty() && act != "ALL" {
-                if act == "LINK" {
-                    if !entry.action.to_uppercase().starts_with("LINK") {
-                        continue;
-                    }
-                } else if !entry.action.eq_ignore_ascii_case(&act) {
-                    continue;
-                }
-            }
             if !q.is_empty() {
                 let hit = entry.target.to_lowercase().contains(&q)
                     || entry.details.to_lowercase().contains(&q)
@@ -733,10 +753,11 @@ impl Database {
                     continue;
                 }
             }
-            matched.push(entry);
+            total += 1;
+            if matched.len() < max_rows {
+                matched.push(entry);
+            }
         }
-        let total = matched.len() as i64;
-        matched.truncate(limit.clamp(1, 2000) as usize);
         Ok((matched, total))
     }
 
@@ -887,8 +908,9 @@ impl Database {
         let pw_hash = hash_password(raw_password);
         let now = now_timestamp();
 
-        let conn = self.lock()?;
-        conn.execute(
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO users (
                 username, display_name, password_hash, role, is_active,
                 can_download, can_upload, can_edit_delete, can_share_link,
@@ -910,15 +932,17 @@ impl Database {
                 now
             ],
         )?;
-        let user_id = conn.last_insert_rowid();
+        let user_id = tx.last_insert_rowid();
         for &did in department_ids {
-            let _ = conn.execute(
+            let _ = tx.execute(
                 "INSERT OR IGNORE INTO user_departments (user_id, department_id) VALUES (?1, ?2)",
                 params![user_id, did],
             );
         }
-        Self::fetch_user_by_id(&conn, user_id)?
-            .ok_or_else(|| DbError::InvalidArg("newly created user not found".into()))
+        let user = Self::fetch_user_by_id(&tx, user_id)?
+            .ok_or_else(|| DbError::InvalidArg("newly created user not found".into()))?;
+        tx.commit()?;
+        Ok(user)
     }
 
     pub fn list_users(&self) -> DbResult<Vec<User>> {
@@ -1000,8 +1024,9 @@ impl Database {
         sync_samba: Option<bool>,
         department_ids: Option<Vec<i64>>,
     ) -> DbResult<Option<User>> {
-        let conn = self.lock()?;
-        let existing = match Self::fetch_user_by_id(&conn, user_id)? {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let existing = match Self::fetch_user_by_id(&tx, user_id)? {
             Some(u) => u,
             None => return Ok(None),
         };
@@ -1025,12 +1050,15 @@ impl Database {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or(existing.display_name);
+        let pw_changed = new_password
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
         let final_pw = match new_password.map(|s| s.trim().to_string()) {
             Some(p) if !p.is_empty() => hash_password(&p),
             _ => existing.password_hash,
         };
 
-        conn.execute(
+        tx.execute(
             "UPDATE users SET
                 display_name=?1, password_hash=?2, role=?3, is_active=?4,
                 can_download=?5, can_upload=?6, can_edit_delete=?7, can_share_link=?8,
@@ -1052,29 +1080,43 @@ impl Database {
             ],
         )?;
 
+        if is_root_admin && pw_changed {
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES ('login_pin', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![final_pw],
+            )?;
+        }
+
+        if !final_active {
+            tx.execute(
+                "UPDATE web_sessions SET revoked = 1 WHERE user_id = ?1",
+                params![user_id],
+            )?;
+        }
+
         if let Some(dids) = department_ids {
-            conn.execute("DELETE FROM user_departments WHERE user_id = ?1", params![user_id])?;
+            tx.execute("DELETE FROM user_departments WHERE user_id = ?1", params![user_id])?;
             let mut assigned = 0usize;
             for did in dids {
-                if conn
-                    .execute(
-                        "INSERT OR IGNORE INTO user_departments (user_id, department_id) VALUES (?1, ?2)",
-                        params![user_id, did],
-                    )
-                    .is_ok()
-                {
-                    assigned += 1;
+                if let Ok(n) = tx.execute(
+                    "INSERT OR IGNORE INTO user_departments (user_id, department_id) VALUES (?1, ?2)",
+                    params![user_id, did],
+                ) {
+                    assigned += n;
                 }
             }
             if assigned > 0 {
-                conn.execute(
+                tx.execute(
                     "DELETE FROM share_permissions WHERE subject_type = 'user' AND subject_id = ?1",
                     params![user_id],
                 )?;
             }
         }
 
-        Self::fetch_user_by_id(&conn, user_id)
+        let updated = Self::fetch_user_by_id(&tx, user_id)?;
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn update_admin_password_sync(&self, raw_or_hashed: &str) -> DbResult<()> {
@@ -1091,19 +1133,25 @@ impl Database {
     }
 
     pub fn delete_user(&self, user_id: i64) -> DbResult<bool> {
-        let conn = self.lock()?;
-        let uname: Option<String> = conn
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let uname: Option<String> = tx
             .query_row("SELECT username FROM users WHERE id = ?1", params![user_id], |r| {
                 r.get(0)
             })
             .optional()?;
         match uname {
             Some(u) if !u.eq_ignore_ascii_case("admin") => {
-                conn.execute(
+                tx.execute(
                     "DELETE FROM share_permissions WHERE subject_type = 'user' AND subject_id = ?1",
                     params![user_id],
                 )?;
-                conn.execute("DELETE FROM users WHERE id = ?1", params![user_id])?;
+                tx.execute(
+                    "DELETE FROM web_sessions WHERE user_id = ?1",
+                    params![user_id],
+                )?;
+                tx.execute("DELETE FROM users WHERE id = ?1", params![user_id])?;
+                tx.commit()?;
                 Ok(true)
             }
             _ => Ok(false),
@@ -1190,7 +1238,9 @@ impl Database {
         recycle_bin: Option<bool>,
         quota_gb: Option<f64>,
     ) -> DbResult<Option<Share>> {
-        let all = self.list_shares()?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let all = Self::list_shares_conn(&tx)?;
         let Some(existing) = all.into_iter().find(|s| s.id == share_id) else {
             return Ok(None);
         };
@@ -1204,10 +1254,12 @@ impl Database {
         let final_desc = description
             .map(|d| d.trim().to_string())
             .unwrap_or(existing.description);
-        let final_quota = quota_gb.unwrap_or(existing.quota_gb).max(0.0);
+        let final_quota = quota_gb
+            .filter(|q| q.is_finite())
+            .unwrap_or(existing.quota_gb)
+            .max(0.0);
 
-        let conn = self.lock()?;
-        conn.execute(
+        tx.execute(
             "UPDATE shares SET name=?1, path=?2, description=?3, enable_samba=?4, enable_web=?5,
                                read_only=?6, browseable=?7, recycle_bin=?8, quota_gb=?9
              WHERE id=?10",
@@ -1224,17 +1276,22 @@ impl Database {
                 share_id
             ],
         )?;
-        drop(conn);
-        Ok(self.list_shares()?.into_iter().find(|s| s.id == share_id))
+        let updated = Self::list_shares_conn(&tx)?
+            .into_iter()
+            .find(|s| s.id == share_id);
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn delete_share(&self, share_id: i64) -> DbResult<bool> {
-        let conn = self.lock()?;
-        conn.execute(
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM share_permissions WHERE share_id = ?1",
             params![share_id],
         )?;
-        let n = conn.execute("DELETE FROM shares WHERE id = ?1", params![share_id])?;
+        let n = tx.execute("DELETE FROM shares WHERE id = ?1", params![share_id])?;
+        tx.commit()?;
         Ok(n > 0)
     }
 
@@ -1248,8 +1305,9 @@ impl Database {
         if rel.is_empty() {
             return Ok(0);
         }
-        let targets: Vec<i64> = self
-            .list_shares()?
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let targets: Vec<i64> = Self::list_shares_conn(&tx)?
             .into_iter()
             .filter(|sh| {
                 let p = sh.path.replace('\\', "/").trim_matches('/').to_string();
@@ -1259,10 +1317,16 @@ impl Database {
             .collect();
         let mut removed = 0usize;
         for id in targets {
-            if self.delete_share(id).unwrap_or(false) {
+            tx.execute(
+                "DELETE FROM share_permissions WHERE share_id = ?1",
+                params![id],
+            )?;
+            let n = tx.execute("DELETE FROM shares WHERE id = ?1", params![id])?;
+            if n > 0 {
                 removed += 1;
             }
         }
+        tx.commit()?;
         Ok(removed)
     }
 
@@ -1393,6 +1457,10 @@ impl Database {
 
     pub fn list_shares(&self) -> DbResult<Vec<Share>> {
         let conn = self.lock()?;
+        Self::list_shares_conn(&conn)
+    }
+
+    fn list_shares_conn(conn: &Connection) -> DbResult<Vec<Share>> {
         let mut perm_map: HashMap<i64, Vec<SharePermission>> = HashMap::new();
         {
             let mut stmt = conn.prepare(
@@ -1612,5 +1680,54 @@ mod tests {
             )
             .unwrap();
         assert!(db.get_active_web_session("sid-abs").unwrap().is_none());
+    }
+
+    #[test]
+    fn query_audit_logs_searches_beyond_2000_rows() {
+        let db = Database::open_in_memory().unwrap();
+        db.init_and_migrate("shared_files", "5001").unwrap();
+        db.log_audit_event("UPLOAD", "alice", "127.0.0.1", "needle_target.txt", "", "success")
+            .unwrap();
+        for i in 0..2050 {
+            db.log_audit_event("LOGIN", "bob", "127.0.0.1", &format!("item_{}", i), "", "success")
+                .unwrap();
+        }
+        let (rows, total) = db.query_audit_logs("UPLOAD", "needle_target", 50).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].actor, "alice");
+    }
+
+    #[test]
+    fn update_user_ignores_missing_fk_dept_without_wiping_user_acls() {
+        let db = Database::open_in_memory().unwrap();
+        db.init_and_migrate("shared_files", "5001").unwrap();
+        let bob = db
+            .create_user("bob", "StrongPass99", "Bob", "user", &[])
+            .unwrap();
+        let share = db.create_share("Docs", "Docs", "", true, false).unwrap();
+        db.set_share_permission(share.id, "user", bob.id, "read").unwrap();
+
+        let updated = db
+            .update_user(
+                bob.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(vec![999_999]),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(updated.department_ids.is_empty());
+        let eff = db.get_effective_shares_for_user(&updated).unwrap();
+        assert_eq!(eff.len(), 1);
     }
 }

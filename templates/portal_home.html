@@ -494,19 +494,29 @@ if (pwForm) {
         e.preventDefault();
         const curr = document.getElementById('selfCurrPw').value;
         const next = document.getElementById('selfNewPw').value;
-        const r = await fetch('/api/account/password', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ current_password: curr, new_password: next })
-        });
-        const data = await r.json();
-        portalPopup(
-            data.success ? 'Password Updated!' : 'Update Failed',
-            data.message || (data.success ? 'Your password has been updated.' : 'Could not update password.'),
-            !data.success
-        );
-        if (data.success) pwForm.reset();
+        try {
+            const r = await fetch('/api/account/password', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ current_password: curr, new_password: next })
+            });
+            const raw = await r.text();
+            let data = null;
+            try { data = JSON.parse(raw); } catch (_) { data = null; }
+            if (!data) {
+                portalPopup('Update Failed', `Server returned an unexpected response (HTTP ${r.status}).`, true);
+                return;
+            }
+            portalPopup(
+                data.success ? 'Password Updated!' : 'Update Failed',
+                data.message || (data.success ? 'Your password has been updated.' : 'Could not update password.'),
+                !data.success
+            );
+            if (data.success) pwForm.reset();
+        } catch (err) {
+            portalPopup('Update Failed', 'Network error while updating password.', true);
+        }
     });
 }
 
@@ -683,7 +693,7 @@ if (pwForm) {
                 if (wrap) wrap.innerHTML = '<div class="text-slate-400">No subfolders found.</div>';
                 return;
             }
-            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
             const maxB = Math.max(1, ...d.folders.map(f => Number(f.bytes) || 0));
             if (wrap) {
                 wrap.innerHTML = `<div class="space-y-2">${d.folders.map(f => {
@@ -743,18 +753,31 @@ if (pwForm) {
 
             let htmlParts = [];
 
-            // 1. Quick Connect Endpoints
-            if (Array.isArray(d.quick_connect) && d.quick_connect.length > 0) {
-                const qcCards = d.quick_connect.map(q => {
+            // 1. Quick Connect Endpoints (use backend quick_connect or synthesize from lan_ip/port/vpn_ip/public_url)
+            const quickConnect = Array.isArray(d.quick_connect) ? d.quick_connect.slice() : [];
+            if (quickConnect.length === 0) {
+                const portSuffix = d.port && String(d.port) !== '80' && String(d.port) !== '443' ? `:${d.port}` : '';
+                if (d.lan_ip) {
+                    quickConnect.push({ label: 'Web Portal (LAN)', value: `http://${d.lan_ip}${portSuffix}`, kind: 'lan' });
+                    quickConnect.push({ label: 'Samba Share (SMB)', value: `\\\\${d.lan_ip}`, kind: 'smb' });
+                }
+                if (d.vpn_ip) {
+                    quickConnect.push({ label: 'VPN Portal', value: `http://${d.vpn_ip}${portSuffix}`, kind: 'vpn' });
+                }
+                if (d.public_url) {
+                    quickConnect.push({ label: 'Public URL', value: d.public_url, kind: 'public' });
+                }
+            }
+            if (quickConnect.length > 0) {
+                const qcCards = quickConnect.map(q => {
                     const accent = q.kind === 'vpn' ? 'text-teal-300' : (q.kind === 'smb' ? 'text-amber-300' : 'text-sky-300');
-                    const safeVal = escH(q.value).replace(/'/g, "\\'");
                     return `
                         <div class="px-3 py-2 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2 min-w-0">
                             <div class="min-w-0">
                                 <div class="text-[10px] uppercase font-semibold text-slate-400">${escH(q.label)}</div>
                                 <div class="font-mono text-[11px] ${accent} truncate" title="${escH(q.value)}">${escH(q.value)}</div>
                             </div>
-                            <button type="button" onclick="copyNetVal('${safeVal}')" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] shrink-0" title="Copy">
+                            <button type="button" data-copy-val="${escH(q.value)}" onclick="copyNetVal(this.dataset.copyVal)" class="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] shrink-0" title="Copy">
                                 <i class="bi bi-clipboard"></i>
                             </button>
                         </div>`;
@@ -776,23 +799,27 @@ if (pwForm) {
                     const warnHtml = iface.warning
                         ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/20 text-amber-200 border border-amber-400/35"><i class="bi bi-exclamation-triangle mr-1"></i>${escH(iface.warning)}</span>`
                         : '';
-                    const safeIp = escH(iface.ipv4 || '').replace(/'/g, "\\'");
+                    const kindBadge = iface.kind
+                        ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white/10 text-slate-200">${escH(iface.kind)}</span>`
+                        : '';
+                    const txBytes = iface.bytes_sent ?? iface.tx_bytes ?? 0;
+                    const rxBytes = iface.bytes_recv ?? iface.rx_bytes ?? 0;
                     return `
                         <div class="p-3 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
                             <div class="flex flex-wrap items-center justify-between gap-2">
                                 <div class="flex items-center gap-2 min-w-0">
                                     <span class="font-mono font-bold text-white">${escH(iface.name)}</span>
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white/10 text-slate-200">${escH(iface.kind)}</span>
+                                    ${kindBadge}
                                     <span class="px-1.5 py-0.5 rounded text-[10px] font-mono border ${statusCls}">${iface.is_up ? 'UP' : 'DOWN'}${spdTxt}</span>
                                 </div>
                                 ${warnHtml}
                             </div>
                             <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-slate-300">
                                 <div class="flex items-center gap-3">
-                                    <span>IP: <b class="text-sky-200">${escH(iface.ipv4 || '—')}</b>${iface.ipv4 ? ` <button type="button" onclick="copyNetVal('${safeIp}')" class="text-slate-400 hover:text-white" title="Copy IP"><i class="bi bi-clipboard text-[10px]"></i></button>` : ''}</span>
+                                    <span>IP: <b class="text-sky-200">${escH(iface.ipv4 || '—')}</b>${iface.ipv4 ? ` <button type="button" data-copy-val="${escH(iface.ipv4)}" onclick="copyNetVal(this.dataset.copyVal)" class="text-slate-400 hover:text-white" title="Copy IP"><i class="bi bi-clipboard text-[10px]"></i></button>` : ''}</span>
                                     ${iface.mac ? `<span class="text-slate-400">MAC: ${escH(iface.mac)}</span>` : ''}
                                 </div>
-                                <div class="text-slate-400">&uarr; ${fmtBytes(iface.bytes_sent)} &middot; &darr; ${fmtBytes(iface.bytes_recv)}</div>
+                                <div class="text-slate-400">&uarr; ${fmtBytes(txBytes)} &middot; &darr; ${fmtBytes(rxBytes)}</div>
                             </div>
                         </div>`;
                 }).join('');
@@ -802,8 +829,8 @@ if (pwForm) {
                     <div class="space-y-2">${ifHtml}</div>
                 </div>`);
 
-            // 3. Connected SMB Clients (shown when Samba is active)
-            if (d.smb_available) {
+            // 3. Connected SMB Clients (shown when Samba is active or clients are present)
+            if (d.smb_available || (Array.isArray(d.smb_clients) && d.smb_clients.length > 0)) {
                 const clients = Array.isArray(d.smb_clients) ? d.smb_clients : [];
                 const cliHtml = clients.length === 0
                     ? '<div class="px-3 py-2.5 rounded-xl bg-black/25 border border-white/10 text-slate-400 text-[11px]">No active SMB clients connected right now.</div>'
@@ -864,7 +891,7 @@ if (pwForm) {
             }
             const updEl = document.getElementById('topProcUpdatedAt');
             if (updEl && d.updated_at) updEl.textContent = d.updated_at;
-            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            const escH = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
             tbody.innerHTML = d.processes.map(p => `
                 <tr class="hover:bg-white/5">
                     <td class="py-1.5 px-2 text-slate-400">${p.pid}</td>
@@ -928,7 +955,7 @@ if (pwForm) {
                 multiWrap.innerHTML = mounts.slice(0, 3).map(m => {
                     const pct = Math.max(0, Math.min(100, Number(m.percent) || 0));
                     const barCls = pct >= 85 ? 'bg-rose-400' : (pct >= 65 ? 'bg-amber-400' : 'bg-emerald-400');
-                    const lbl = String(m.label || 'Disk').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    const lbl = String(m.label || 'Disk').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
                     return `
                         <div class="space-y-0.5">
                             <div class="flex items-center justify-between gap-2 text-[10px] font-mono">

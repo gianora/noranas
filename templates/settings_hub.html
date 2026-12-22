@@ -444,10 +444,27 @@
 
 {% block scripts %}
 <script>
-const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const escJsAttr = s => esc(String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/</g, '\\x3c'));
+async function parseJsonSafe(r) {
+    try {
+        return await r.json();
+    } catch (_) {
+        return { success: false, message: `Server returned HTTP ${r.status}.` };
+    }
+}
 let _storageLoaded = false;
 let _auditLoaded = false;
 let _auditTimer = null;
+let _disksCanAutoMount = false;
 
 window.switchSetTab = function(tab) {
     ['general', 'storage', 'audit', 'backup'].forEach(t => {
@@ -480,8 +497,11 @@ window.loadStorageUsage = async function(forceRefresh = false) {
     }
     try {
         const r = await fetch(`/api/nas/storage_usage?refresh=${forceRefresh ? '1' : '0'}&t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success) return;
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success) {
+            if (wrap) wrap.innerHTML = `<div class="text-center py-8 text-xs text-rose-400">${esc(d.message || 'Failed to load storage usage.')}</div>`;
+            return;
+        }
         _storageLoaded = true;
 
         const dk = d.disk || {};
@@ -520,7 +540,7 @@ window.loadStorageUsage = async function(forceRefresh = false) {
                             <div class="flex items-center gap-2 shrink-0">
                                 <span class="font-mono text-xs text-slate-200">${esc(s.size_label)}${s.partial ? '+' : ''}</span>
                                 <span class="text-[11px] text-slate-400">(${s.file_count} files)</span>
-                                <button type="button" onclick="openQuotaModal(${s.id}, '${esc(s.name)}', ${s.quota_gb || 0})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10">
+                                <button type="button" onclick="openQuotaModal(${s.id}, '${escJsAttr(s.name)}', ${Number(s.quota_gb) || 0})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10">
                                     <i class="bi bi-speedometer2 mr-1"></i>Quota
                                 </button>
                             </div>
@@ -571,8 +591,8 @@ document.getElementById('quotaEditForm').addEventListener('submit', async (e) =>
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ quota_gb })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             closeQuotaModal();
             await loadStorageUsage(true);
             hidePortalLoading(true);
@@ -601,8 +621,11 @@ window.loadSetAudit = async function() {
     const q = encodeURIComponent(document.getElementById('setAuditSearch')?.value || '');
     try {
         const r = await fetch(`/api/audit_logs?action=${encodeURIComponent(action)}&q=${q}&limit=200&t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success) return;
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success) {
+            if (wrap) wrap.innerHTML = `<div class="p-8 text-center text-xs text-rose-400">${esc(d.message || 'Failed to load activity logs.')}</div>`;
+            return;
+        }
         _auditLoaded = true;
         const logs = d.logs || [];
         if (logs.length === 0) {
@@ -655,8 +678,8 @@ window.clearSetAuditLogs = async function() {
     showPortalLoading('Clearing Activity Logs...', 'Removing recorded audit trail entries. Please wait...');
     try {
         const r = await fetch('/api/audit_logs/clear', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadSetAudit();
             hidePortalLoading(true);
             showPortalToast('Activity logs cleared.');
@@ -688,11 +711,12 @@ window.runMaintenance = async function(target) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ target })
         });
-        const d = await r.json();
+        const d = await parseJsonSafe(r);
+        const ok = r.ok && !!d.success;
         await loadStorageUsage(true);
-        hidePortalLoading(!!d.success);
-        if (d.success) showPortalToast('Maintenance cleanup finished!');
-        portalPopup(d.success ? 'Maintenance Complete!' : 'Maintenance Failed', d.message || 'Done.', !d.success);
+        hidePortalLoading(ok);
+        if (ok) showPortalToast('Maintenance cleanup finished!');
+        portalPopup(ok ? 'Maintenance Complete!' : 'Maintenance Failed', d.message || 'Done.', !ok);
     } catch (err) {
         hidePortalLoading(false);
         portalPopup('Network Error', 'Could not reach server.', true);
@@ -741,15 +765,16 @@ async function loadWallpaperSettings() {
     if (!grid) return;
     try {
         const r = await fetch('/api/settings/wallpaper?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success) {
-            grid.innerHTML = '<div class="col-span-full text-xs text-rose-300 p-3">Could not load wallpaper presets.</div>';
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success) {
+            grid.innerHTML = `<div class="col-span-full text-xs text-rose-300 p-3">${esc(d.message || 'Could not load wallpaper presets.')}</div>`;
             return;
         }
         const dirEl = document.getElementById('wallpaperDirPath');
         const actEl = document.getElementById('wallpaperActivePath');
+        const activeFallback = d.active_path || d.active_url || '--';
         if (dirEl) { dirEl.textContent = d.wallpaper_dir || '--'; dirEl.title = d.wallpaper_dir || ''; }
-        if (actEl) { actEl.textContent = d.active_path || '--'; actEl.title = d.active_path || ''; }
+        if (actEl) { actEl.textContent = activeFallback; actEl.title = activeFallback === '--' ? '' : activeFallback; }
         if (d.dim !== undefined && d.dim !== null) {
             const sl = document.getElementById('wallpaperDimSlider');
             const vl = document.getElementById('wallpaperDimValue');
@@ -771,7 +796,7 @@ async function loadWallpaperSettings() {
         grid.innerHTML = items.map(p => {
             const active = d.active_preset === p.id;
             return `
-            <button type="button" onclick="selectWallpaperPreset('${esc(p.id)}')" class="group text-left rounded-xl overflow-hidden border transition-all ${active ? 'border-indigo-400 ring-2 ring-indigo-400/40' : 'border-white/10 hover:border-white/30'} bg-black/30">
+            <button type="button" onclick="selectWallpaperPreset('${escJsAttr(p.id)}')" class="group text-left rounded-xl overflow-hidden border transition-all ${active ? 'border-indigo-400 ring-2 ring-indigo-400/40' : 'border-white/10 hover:border-white/30'} bg-black/30">
                 <div class="h-12 w-full relative" style="background:${p.swatch};">
                     ${active ? '<span class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]"><i class="bi bi-check-lg"></i></span>' : ''}
                 </div>
@@ -801,13 +826,14 @@ window.loadHostDisks = async function() {
     if (!grid) return;
     try {
         const r = await fetch('/api/nas/disks?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
+        const d = await parseJsonSafe(r);
         grid.removeAttribute('aria-busy');
-        if (!d.success || !Array.isArray(d.disks) || d.disks.length === 0) {
+        if (!r.ok || !d.success || !Array.isArray(d.disks) || d.disks.length === 0) {
             grid.innerHTML = '<div class="col-span-full text-xs text-slate-400 text-center py-4">No physical disks detected.</div>';
             return;
         }
-        const isLinux = d.host_os === 'Linux';
+        _disksCanAutoMount = !!d.can_auto_mount;
+        const isLinux = d.host_os === 'Linux' || d.host_os === 'linux';
         grid.innerHTML = d.disks.map(dk => {
             const pct = Math.max(0, Math.min(100, Number(dk.percent) || 0));
             const barCls = pct >= 85 ? 'bg-rose-500' : (pct >= 65 ? 'bg-amber-400' : 'bg-emerald-400');
@@ -818,7 +844,7 @@ window.loadHostDisks = async function() {
                 ? `<div class="text-[11px] text-slate-300 truncate">NAS Folders: <span class="font-mono text-indigo-200">${esc(dk.nas_subfolders.join(', '))}</span></div>`
                 : `<div class="text-[11px] text-slate-400">${dk.is_nas_root ? 'Hosts default NAS root directory' : 'No NAS subfolder bind-mounted yet'}</div>`;
             const btnHtml = isLinux
-                ? `<button type="button" onclick="openDiskBindModal('${esc(dk.mountpoint)}', '${esc(dk.kind)} · ${esc(dk.device)} · ${esc(dk.mountpoint)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 shrink-0"><i class="bi bi-folder-plus mr-1"></i>Mount Folder</button>`
+                ? `<button type="button" onclick="openDiskBindModal('${escJsAttr(dk.mountpoint)}', '${escJsAttr(dk.kind)} \u00b7 ${escJsAttr(dk.device)} \u00b7 ${escJsAttr(dk.mountpoint)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 shrink-0"><i class="bi bi-folder-plus mr-1"></i>Mount Folder</button>`
                 : '';
             return `
             <div class="p-3.5 rounded-xl bg-black/25 border ${dk.is_nas_root ? 'border-indigo-400/35' : 'border-white/10'} space-y-2">
@@ -869,22 +895,28 @@ window.closeDiskBindModal = function() {
 window.generateBindHelper = async function() {
     const name = (document.getElementById('bindFolderNameInput')?.value || '').trim();
     if (!name) { showPortalToast('Enter a folder name first.', true); return; }
-    const r = await fetch('/api/nas/disks/bind_helper', {
-        method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ disk_mount: _bindSelectedMount, folder_name: name }),
-    });
-    const d = await r.json();
-    if (!d.success) {
-        portalPopup('Invalid Input', d.message || 'Could not generate bind-mount commands.', true);
-        return;
+    try {
+        const r = await fetch('/api/nas/disks/bind_helper', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ disk_mount: _bindSelectedMount, folder_name: name }),
+        });
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success) {
+            portalPopup('Invalid Input', d.message || 'Could not generate bind-mount commands.', true);
+            return;
+        }
+        document.getElementById('bindSourcePath').textContent = d.source_path || '';
+        document.getElementById('bindTargetPath').textContent = d.target_path || '';
+        const cmdText = Array.isArray(d.commands) ? d.commands.join('\n') : (d.script || d.commands || '');
+        document.getElementById('bindCommandsPre').textContent = cmdText;
+        document.getElementById('bindHelperResult').classList.remove('hidden');
+        const autoWrap = document.getElementById('bindAutoApplyWrap');
+        const canAuto = (d.can_auto_mount !== undefined) ? !!d.can_auto_mount : _disksCanAutoMount;
+        if (autoWrap) autoWrap.classList.toggle('hidden', !canAuto);
+    } catch (err) {
+        portalPopup('Network Error', 'Could not reach server.', true);
     }
-    document.getElementById('bindSourcePath').textContent = d.source_path;
-    document.getElementById('bindTargetPath').textContent = d.target_path;
-    document.getElementById('bindCommandsPre').textContent = d.commands;
-    document.getElementById('bindHelperResult').classList.remove('hidden');
-    const autoWrap = document.getElementById('bindAutoApplyWrap');
-    if (autoWrap) autoWrap.classList.toggle('hidden', !d.can_auto_mount);
 };
 
 window.copyBindCommands = function() {
@@ -903,8 +935,8 @@ window.applyBindMountNow = async function() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ disk_mount: _bindSelectedMount, folder_name: name }),
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             closeDiskBindModal();
             await loadHostDisks();
             await loadStorageUsage(true);
@@ -1043,15 +1075,15 @@ window.loadWebSessions = async function() {
     if (!wrap) return;
     try {
         const r = await fetch('/api/settings/sessions?t=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' });
-        const d = await r.json();
-        if (!d.success || !Array.isArray(d.sessions) || d.sessions.length === 0) {
+        const d = await parseJsonSafe(r);
+        if (!r.ok || !d.success || !Array.isArray(d.sessions) || d.sessions.length === 0) {
             wrap.innerHTML = '<div class="text-slate-400 py-2">No active tracked sessions found.</div>';
             return;
         }
         wrap.innerHTML = d.sessions.map(s => {
             const curBadge = s.is_current
                 ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">This Device</span>'
-                : `<button type="button" onclick="revokeWebSession('${esc(s.sid)}')" class="px-2 py-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30">Revoke</button>`;
+                : `<button type="button" onclick="revokeWebSession('${escJsAttr(s.sid)}')" class="px-2 py-1 rounded-lg text-[10px] font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/30">Revoke</button>`;
             return `
                 <div class="px-3 py-2.5 rounded-xl bg-black/30 border border-white/10 flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0 space-y-0.5">
@@ -1077,8 +1109,8 @@ window.revokeWebSession = async function(sid) {
     );
     try {
         const r = await fetch(`/api/settings/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE', credentials: 'same-origin' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadWebSessions();
             hidePortalLoading(true);
             showPortalToast(d.message || 'Session revoked.');

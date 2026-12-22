@@ -332,7 +332,23 @@
 let _nasState = { users: [], departments: [], shares: [], root_folders: [] };
 let _usersPage = 1;
 const USERS_PER_PAGE = 10;
-const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const escJsAttr = s => esc(String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/</g, '\\x3c'));
+async function parseJsonSafe(r) {
+    try {
+        return await r.json();
+    } catch (_) {
+        return { success: false, message: `Server returned HTTP ${r.status}.` };
+    }
+}
 
 window.resetUserPageAndRender = function() {
     _usersPage = 1;
@@ -416,33 +432,46 @@ window.switchUmTab = function(tab) {
 };
 
 async function loadNasState() {
-    const r = await fetch('/api/nas/state', { cache: 'no-store', credentials: 'same-origin' });
-    const data = await r.json();
-    if (!data.success) {
-        showPortalToast(data.message || 'Failed to load data', true);
-        return;
-    }
-    _nasState = data;
-    document.getElementById('countUsers').textContent = data.users.length;
-    document.getElementById('countDepts').textContent = data.departments.length;
-    document.getElementById('countShares').textContent = data.shares.length;
-    const deptFilterEl = document.getElementById('userDeptFilter');
-    if (deptFilterEl) {
-        const curVal = deptFilterEl.value || 'all';
-        deptFilterEl.innerHTML = '<option value="all" class="bg-slate-900">All Departments</option><option value="none" class="bg-slate-900">No Department</option>'
-            + (data.departments || []).map(d => `<option value="${d.id}" class="bg-slate-900">${esc(d.name)}</option>`).join('');
-        deptFilterEl.value = Array.from(deptFilterEl.options).some(o => o.value === curVal) ? curVal : 'all';
-    }
-    renderUsers();
-    renderDepartments();
-    renderShares();
-    renderMatrices();
+    try {
+        const r = await fetch('/api/nas/state', { cache: 'no-store', credentials: 'same-origin' });
+        const data = await parseJsonSafe(r);
+        if (!r.ok || !data.success) {
+            const msg = data.message || 'Failed to load data';
+            showPortalToast(msg, true);
+            const ul = document.getElementById('usersListContainer');
+            if (ul && !(_nasState.users || []).length) {
+                ul.innerHTML = `<div class="text-center py-8 text-xs text-rose-300">${esc(msg)}</div>`;
+            }
+            return;
+        }
+        _nasState = data;
+        document.getElementById('countUsers').textContent = data.users.length;
+        document.getElementById('countDepts').textContent = data.departments.length;
+        document.getElementById('countShares').textContent = data.shares.length;
+        const deptFilterEl = document.getElementById('userDeptFilter');
+        if (deptFilterEl) {
+            const curVal = deptFilterEl.value || 'all';
+            deptFilterEl.innerHTML = '<option value="all" class="bg-slate-900">All Departments</option><option value="none" class="bg-slate-900">No Department</option>'
+                + (data.departments || []).map(d => `<option value="${d.id}" class="bg-slate-900">${esc(d.name)}</option>`).join('');
+            deptFilterEl.value = Array.from(deptFilterEl.options).some(o => o.value === curVal) ? curVal : 'all';
+        }
+        renderUsers();
+        renderDepartments();
+        renderShares();
+        renderMatrices();
 
-    const folderOpts = '<option value="">Existing...</option>' + (data.root_folders || []).map(f => `<option value="${esc(f)}" class="bg-slate-900">${esc(f)}</option>`).join('');
-    const sel = document.getElementById('existingRootFoldersSelect');
-    if (sel) sel.innerHTML = folderOpts;
-    const editSel = document.getElementById('editShareFolderSelect');
-    if (editSel) editSel.innerHTML = folderOpts;
+        const folderOpts = '<option value="">Existing...</option>' + (data.root_folders || []).map(f => `<option value="${esc(f)}" class="bg-slate-900">${esc(f)}</option>`).join('');
+        const sel = document.getElementById('existingRootFoldersSelect');
+        if (sel) sel.innerHTML = folderOpts;
+        const editSel = document.getElementById('editShareFolderSelect');
+        if (editSel) editSel.innerHTML = folderOpts;
+    } catch (err) {
+        showPortalToast('Network error while loading NAS state.', true);
+        const ul = document.getElementById('usersListContainer');
+        if (ul && !(_nasState.users || []).length) {
+            ul.innerHTML = '<div class="text-center py-8 text-xs text-rose-300">Failed to load user accounts. Refresh to try again.</div>';
+        }
+    }
 }
 
 function renderUsers() {
@@ -514,10 +543,10 @@ function renderUsers() {
             : '<span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">Inactive</span>';
         const toggleBtn = isRootAdmin ? '' : (
             u.is_active
-                ? `<button type="button" onclick="toggleUserActive(${u.id}, '${esc(u.username)}', false)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30" title="Set user inactive (suspend login)"><i class="bi bi-pause-circle mr-1"></i>Inactive</button>`
-                : `<button type="button" onclick="toggleUserActive(${u.id}, '${esc(u.username)}', true)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30" title="Activate user account"><i class="bi bi-play-circle mr-1"></i>Activate</button>`
+                ? `<button type="button" onclick="toggleUserActive(${u.id}, '${escJsAttr(u.username)}', false)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30" title="Set user inactive (suspend login)"><i class="bi bi-pause-circle mr-1"></i>Inactive</button>`
+                : `<button type="button" onclick="toggleUserActive(${u.id}, '${escJsAttr(u.username)}', true)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30" title="Activate user account"><i class="bi bi-play-circle mr-1"></i>Activate</button>`
         );
-        const delBtn = isRootAdmin ? '' : `<button type="button" onclick="removeUser(${u.id}, '${esc(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete user"><i class="bi bi-trash"></i></button>`;
+        const delBtn = isRootAdmin ? '' : `<button type="button" onclick="removeUser(${u.id}, '${escJsAttr(u.username)}')" class="px-2 py-1 rounded-lg text-[11px] bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete user"><i class="bi bi-trash"></i></button>`;
         const rowTone = u.is_active ? 'bg-white/[0.03] border-white/10' : 'bg-rose-500/[0.04] border-rose-500/20 opacity-85';
         return `
         <div class="px-3.5 py-2.5 rounded-xl border ${rowTone} flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -557,7 +586,7 @@ function renderDepartments() {
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
                 <button type="button" onclick="openDeptEditModal(${d.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Edit department"><i class="bi bi-pencil mr-1"></i>Edit</button>
-                <button type="button" onclick="removeDept(${d.id}, '${esc(d.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete department"><i class="bi bi-trash"></i></button>
+                <button type="button" onclick="removeDept(${d.id}, '${escJsAttr(d.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Delete department"><i class="bi bi-trash"></i></button>
             </div>
         </div>`).join('');
 }
@@ -586,7 +615,7 @@ function renderShares() {
                     ${s.enable_samba ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">Samba</span>' : ''}
                     ${s.read_only ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-300">RO</span>' : ''}
                 </div>
-                <button type="button" onclick="copyPortalText('/${esc(s.path)}', 'Share path copied!')" class="font-mono text-xs text-slate-400 hover:text-sky-300 inline-flex items-center gap-1.5 transition-colors text-left cursor-pointer" title="Click to copy share path">
+                <button type="button" onclick="copyPortalText('/${escJsAttr(s.path)}', 'Share path copied!')" class="font-mono text-xs text-slate-400 hover:text-sky-300 inline-flex items-center gap-1.5 transition-colors text-left cursor-pointer" title="Click to copy share path">
                 <span>/${esc(s.path)}</span>
                 <i class="bi bi-clipboard text-[10px] opacity-70"></i>
             </button>
@@ -595,7 +624,7 @@ function renderShares() {
             <div class="flex items-center gap-1.5 shrink-0">
                 ${(!s.path || s.path === '') ? '<span class="text-[10px] font-mono px-2 py-1 rounded-lg bg-white/5 text-slate-400 border border-white/10">Default</span>' : ''}
                 <button type="button" onclick="openShareEditModal(${s.id})" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10" title="Edit shared folder"><i class="bi bi-pencil mr-1"></i>Edit</button>
-                ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeShare(${s.id}, '${esc(s.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share mapping (keeps files)"><i class="bi bi-trash"></i></button>`}
+                ${(!s.path || s.path === '') ? '' : `<button type="button" onclick="removeShare(${s.id}, '${escJsAttr(s.name)}')" class="px-2.5 py-1.5 rounded-lg text-xs bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30" title="Remove share mapping (keeps files)"><i class="bi bi-trash"></i></button>`}
             </div>
         </div>`;
     }).join('');
@@ -653,7 +682,7 @@ function buildMatrixTable(subjects, subjectType) {
                   : 'border-white/10 text-slate-400 bg-black/40');
             const disabledAttr = isSuspended ? 'disabled title="Account suspended — no effective access until re-enabled"' : '';
             return `<td class="px-3 py-2">
-                <select ${disabledAttr} onchange="saveAcl(${s.id}, '${subjectType}', ${sub.id}, this.value, this)" class="px-2.5 py-1.5 rounded-lg text-xs border ${cls} outline-none ${isSuspended ? '' : 'cursor-pointer'}">
+                <select ${disabledAttr} data-prev="${esc(cur)}" onchange="saveAcl(${s.id}, '${subjectType}', ${sub.id}, this.value, this)" class="px-2.5 py-1.5 rounded-lg text-xs border ${cls} outline-none ${isSuspended ? '' : 'cursor-pointer'}">
                     <option value="none" class="bg-slate-900 text-slate-300" ${cur==='none'?'selected':''}>No Access</option>
                     <option value="read" class="bg-slate-900 text-sky-300" ${cur==='read'?'selected':''}>Read Only</option>
                     <option value="read_upload" class="bg-slate-900 text-amber-300" ${cur==='read_upload'?'selected':''}>Read + Upload</option>
@@ -681,6 +710,7 @@ window.saveAcl = async function(shareId, subjectType, subjectId, level, selEl) {
         : (_nasState.users || []).find(u => u.id === subjectId);
     const subjLabel = subjObj ? (subjObj.name || subjObj.username) : subjectType;
     const shareLabel = shareObj ? shareObj.name : 'Folder';
+    const prevVal = selEl ? (selEl.dataset.prev || 'none') : null;
     if (selEl) selEl.disabled = true;
     showPortalLoading(
         `Updating Access for "${shareLabel}"...`,
@@ -693,8 +723,8 @@ window.saveAcl = async function(shareId, subjectType, subjectId, level, selEl) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ share_id: shareId, subject_type: subjectType, subject_id: subjectId, access_level: level })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadNasState();
             hidePortalLoading(true);
             const smbSuffix = d.samba_applied ? ' (SMB permissions auto-synced)' : '';
@@ -702,12 +732,18 @@ window.saveAcl = async function(shareId, subjectType, subjectId, level, selEl) {
             portalPopup('Permission Saved!', `${subjLabel} access to "${shareLabel}" updated to ${levelNames[level] || level}.${smbSuffix}`);
         } else {
             hidePortalLoading(false);
-            if (selEl) selEl.disabled = false;
+            if (selEl) {
+                if (prevVal !== null) selEl.value = prevVal;
+                selEl.disabled = false;
+            }
             portalPopup('Failed to Save Permission', d.message || 'Could not update folder access.', true);
         }
     } catch (err) {
         hidePortalLoading(false);
-        if (selEl) selEl.disabled = false;
+        if (selEl) {
+            if (prevVal !== null) selEl.value = prevVal;
+            selEl.disabled = false;
+        }
         portalPopup('Network Error', 'Failed to communicate with server.', true);
     }
 };
@@ -734,6 +770,7 @@ window.openUserModal = function(userId = null) {
 
     const unameEl = document.getElementById('umUsername');
     const pwEl = document.getElementById('umPassword');
+    const roleEl = document.getElementById('umRole');
     const activeChk = document.getElementById('umActive');
     const activeLbl = document.getElementById('umActiveLabel');
     if (user) {
@@ -745,7 +782,9 @@ window.openUserModal = function(userId = null) {
         pwEl.required = false;
         pwEl.placeholder = 'Leave blank to keep current password';
         document.getElementById('umDisplayName').value = user.display_name || '';
-        document.getElementById('umRole').value = user.role || 'user';
+        roleEl.value = user.role || 'user';
+        roleEl.disabled = isRootAdmin;
+        roleEl.classList.toggle('opacity-60', isRootAdmin);
         document.getElementById('umCanDownload').checked = !!user.can_download;
         document.getElementById('umCanUpload').checked = !!user.can_upload;
         document.getElementById('umCanEdit').checked = !!user.can_edit_delete;
@@ -762,6 +801,8 @@ window.openUserModal = function(userId = null) {
         unameEl.classList.remove('opacity-60');
         pwEl.required = true;
         pwEl.placeholder = 'Min. 8 characters';
+        roleEl.disabled = false;
+        roleEl.classList.remove('opacity-60');
         document.getElementById('umCanDownload').checked = true;
         document.getElementById('umSyncSamba').checked = true;
         activeChk.checked = true;
@@ -824,7 +865,7 @@ document.getElementById('userModalForm').addEventListener('submit', async (e) =>
         can_edit_delete: document.getElementById('umCanEdit').checked,
         can_share_link: document.getElementById('umCanShareLink').checked,
         can_upload_link: document.getElementById('umCanUploadLink').checked,
-        max_link_hours: parseInt(document.getElementById('umMaxLinkHours').value || '0', 10),
+        max_link_hours: parseInt(document.getElementById('umMaxLinkHours').value || '0', 10) || 0,
         sync_samba: syncSamba,
         department_ids: deptIds
     };
@@ -883,8 +924,8 @@ window.toggleUserActive = async function(id, name, makeActive) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_active: makeActive })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadNasState();
             hidePortalLoading(true);
             showPortalToast(makeActive ? `User @${name} activated!` : `User @${name} suspended.`);
@@ -913,8 +954,8 @@ window.removeUser = async function(id, name) {
     showPortalLoading(`Deleting User @${name}...`, 'Removing NAS account and managed SMB login. Please wait...');
     try {
         const r = await fetch(`/api/users/${id}`, { method: 'DELETE', credentials: 'same-origin' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadNasState();
             hidePortalLoading(true);
             showPortalToast(`User @${name} deleted.`);
@@ -944,8 +985,8 @@ document.getElementById('createDeptForm').addEventListener('submit', async (e) =
                 description: document.getElementById('deptDescInput').value.trim()
             })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             formEl.reset();
             closeCreateDeptModal();
             await loadNasState();
@@ -975,8 +1016,8 @@ window.removeDept = async function(id, name) {
     showPortalLoading(`Deleting Department "${name}"...`, 'Removing department and refreshing permissions...');
     try {
         const r = await fetch(`/api/departments/${id}`, { method: 'DELETE', credentials: 'same-origin' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadNasState();
             hidePortalLoading(true);
             showPortalToast(`Department "${name}" deleted.`);
@@ -1098,8 +1139,8 @@ document.getElementById('createShareForm').addEventListener('submit', async (e) 
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const pd = await pr.json();
-        if (!pd.success) {
+        const pd = await parseJsonSafe(pr);
+        if (!pr.ok || !pd.success) {
             setFormSubmitBusy(formEl, false);
             portalPopup('Cannot Create Share', pd.message || 'Share validation failed.', true);
             return;
@@ -1132,8 +1173,8 @@ document.getElementById('createShareForm').addEventListener('submit', async (e) 
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             formEl.reset();
             document.getElementById('shareWebChk').checked = true;
             document.getElementById('shareSambaChk').checked = true;
@@ -1170,8 +1211,8 @@ window.removeShare = async function(id, name) {
     showPortalLoading(`Removing Share "${name}"...`, 'Removing share mapping and syncing SMB shares. Please wait...');
     try {
         const r = await fetch(`/api/shares/${id}`, { method: 'DELETE', credentials: 'same-origin' });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             await loadNasState();
             hidePortalLoading(true);
             const smbNote = d.samba_applied ? ' & SMB shares auto-updated!' : (d.samba_message ? ` (SMB: ${d.samba_message})` : '.');
@@ -1218,8 +1259,8 @@ document.getElementById('deptEditForm').addEventListener('submit', async (e) => 
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, description: desc })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             closeDeptEditModal();
             await loadNasState();
             hidePortalLoading(true);
@@ -1309,8 +1350,8 @@ document.getElementById('shareEditForm').addEventListener('submit', async (e) =>
                 recycle_bin: document.getElementById('editShareRecycle').checked
             })
         });
-        const d = await r.json();
-        if (d.success) {
+        const d = await parseJsonSafe(r);
+        if (r.ok && d.success) {
             closeShareEditModal();
             await loadNasState();
             hidePortalLoading(true);

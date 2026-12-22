@@ -227,17 +227,62 @@ pub async fn settings_post(
         Err((code, _)) => return (code, "Administrator access required.").into_response(),
     };
 
-    if let Some(h) = form.host {
-        let _ = state.db.set_setting("host", h.trim());
-    }
-    if let Some(p) = form.port {
-        if let Ok(port_num) = p.trim().parse::<u16>() {
-            if port_num >= 1 {
-                let _ = state.db.set_setting("port", &port_num.to_string());
-            }
+    let login_pin_new = form
+        .login_pin
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref lp) = login_pin_new {
+        if let Err(msg) = crate::auth::validate_password_strength(lp, Some(&user.username)) {
+            return Redirect::to(&format!(
+                "/settings?error={}",
+                urlencoding::encode(&msg)
+            ))
+            .into_response();
         }
     }
-    if let Some(d) = form.directory {
+    let upload_pin_new = form
+        .upload_pin
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref up) = upload_pin_new {
+        if let Err(msg) = crate::auth::validate_password_strength(up, None) {
+            return Redirect::to(&format!(
+                "/settings?error={}",
+                urlencoding::encode(&format!("Upload PIN: {}", msg))
+            ))
+            .into_response();
+        }
+    }
+    let edit_pin_new = form
+        .edit_pin
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(ref ep) = edit_pin_new {
+        if let Err(msg) = crate::auth::validate_password_strength(ep, None) {
+            return Redirect::to(&format!(
+                "/settings?error={}",
+                urlencoding::encode(&format!("Edit PIN: {}", msg))
+            ))
+            .into_response();
+        }
+    }
+
+    let port_validated: Option<u16> = if let Some(ref p) = form.port {
+        match p.trim().parse::<u16>() {
+            Ok(port_num) if port_num >= 1 => Some(port_num),
+            _ => {
+                return Redirect::to(&format!(
+                    "/settings?error={}",
+                    urlencoding::encode("Server port must be between 1 and 65535.")
+                ))
+                .into_response();
+            }
+        }
+    } else {
+        None
+    };
+
+    let dir_validated: Option<String> = if let Some(ref d) = form.directory {
         let trimmed = d.trim();
         let low = trimmed.replace('\\', "/").trim_end_matches('/').to_lowercase();
         let is_drive_root = low.len() == 2 && low.as_bytes()[1] == b':';
@@ -248,43 +293,39 @@ pub async fn settings_post(
                 "/" | "/etc" | "/root" | "/usr" | "/var" | "/bin" | "/sbin" | "/boot" | "/sys" | "/proc"
                     | "c:/windows" | "c:/windows/system32" | "c:/program files" | "c:/program files (x86)"
             );
-        if !trimmed.is_empty() && !dangerous {
-            let _ = state.db.set_setting("directory", trimmed);
+        if trimmed.is_empty() || dangerous {
+            return Redirect::to(&format!(
+                "/settings?error={}",
+                urlencoding::encode("Invalid or protected system directory path.")
+            ))
+            .into_response();
         }
+        Some(trimmed.to_string())
+    } else {
+        None
+    };
+
+    if let Some(h) = form.host {
+        let _ = state.db.set_setting("host", h.trim());
+    }
+    if let Some(port_num) = port_validated {
+        let _ = state.db.set_setting("port", &port_num.to_string());
+    }
+    if let Some(trimmed) = dir_validated {
+        let _ = state.db.set_setting("directory", &trimmed);
     }
     if let Some(exts) = form.allowed_extensions {
         let _ = state.db.set_setting("allowed_extensions", exts.trim());
     }
-    if let Some(lp) = form.login_pin.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        if let Err(msg) = crate::auth::validate_password_strength(&lp, Some(&user.username)) {
-            return Redirect::to(&format!(
-                "/settings?error={}",
-                urlencoding::encode(&msg)
-            ))
-            .into_response();
-        }
+    if let Some(lp) = login_pin_new {
         let hashed = hash_password(&lp);
         let _ = state.db.set_setting("login_pin", &hashed);
         let _ = state.db.update_admin_password_sync(&hashed);
     }
-    if let Some(up) = form.upload_pin.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        if let Err(msg) = crate::auth::validate_password_strength(&up, None) {
-            return Redirect::to(&format!(
-                "/settings?error={}",
-                urlencoding::encode(&format!("Upload PIN: {}", msg))
-            ))
-            .into_response();
-        }
+    if let Some(up) = upload_pin_new {
         let _ = state.db.set_setting("upload_pin", &hash_password(&up));
     }
-    if let Some(ep) = form.edit_pin.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        if let Err(msg) = crate::auth::validate_password_strength(&ep, None) {
-            return Redirect::to(&format!(
-                "/settings?error={}",
-                urlencoding::encode(&format!("Edit PIN: {}", msg))
-            ))
-            .into_response();
-        }
+    if let Some(ep) = edit_pin_new {
         let _ = state.db.set_setting("edit_pin", &hash_password(&ep));
     }
     if let Some(tok) = form.tg_bot_token.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
@@ -341,6 +382,33 @@ pub struct WallpaperQuery {
     pub v: Option<String>,
 }
 
+fn wallpaper_data_dir(state: &AppState) -> PathBuf {
+    state
+        .db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn wallpaper_active_path_label(state: &AppState, preset: &str) -> String {
+    if preset == "custom" {
+        if let Some(p) = get_custom_wallpaper_path(state) {
+            return p.to_string_lossy().to_string();
+        }
+    }
+    if matches!(
+        preset,
+        "obsidian" | "midnight_ocean" | "deep_forest" | "warm_charcoal"
+    ) {
+        return format!("Built-in SVG Preset ({})", preset);
+    }
+    if state.default_wallpaper.is_file() {
+        return state.default_wallpaper.to_string_lossy().to_string();
+    }
+    "Embedded Default (assets/image.jpg)".to_string()
+}
+
 fn get_custom_wallpaper_path(state: &AppState) -> Option<PathBuf> {
     let fname = state
         .db
@@ -350,12 +418,7 @@ fn get_custom_wallpaper_path(state: &AppState) -> Option<PathBuf> {
     if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') {
         return None;
     }
-    let dir = state
-        .db_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = wallpaper_data_dir(state);
     let p = dir.join(trimmed);
     if p.is_file() {
         Some(p)
@@ -498,6 +561,8 @@ pub async fn api_wallpaper_get(
             "custom_url": if custom_path.is_some() { format!("/api/settings/wallpaper/custom?v={}", ver) } else { String::new() },
             "custom_size": custom_size,
             "active_url": format!("/image.jpg?v={}", ver),
+            "wallpaper_dir": wallpaper_data_dir(&state).to_string_lossy(),
+            "active_path": wallpaper_active_path_label(&state, &preset),
             "version": ver,
             "dim": dim,
             "presets": wallpaper_presets_json(),
@@ -594,6 +659,8 @@ pub async fn api_wallpaper_post(
                         "custom_url": format!("/api/settings/wallpaper/custom?v={}", ver),
                         "custom_size": bytes.len(),
                         "active_url": format!("/image.jpg?v={}", ver),
+                        "wallpaper_dir": wallpaper_data_dir(&state).to_string_lossy(),
+                        "active_path": out_path.to_string_lossy(),
                         "version": ver,
                         "message": "Custom wallpaper applied.",
                     })),
@@ -651,6 +718,8 @@ pub async fn api_wallpaper_post(
             "has_custom": has_custom,
             "custom_url": if has_custom { format!("/api/settings/wallpaper/custom?v={}", ver) } else { String::new() },
             "active_url": format!("/image.jpg?v={}", ver),
+            "wallpaper_dir": wallpaper_data_dir(&state).to_string_lossy(),
+            "active_path": wallpaper_active_path_label(&state, &preset),
             "version": ver,
             "message": format!("Wallpaper updated to '{}'.", preset),
         })),
@@ -679,6 +748,8 @@ pub async fn api_wallpaper_delete(
             "has_custom": false,
             "custom_url": "",
             "active_url": format!("/image.jpg?v={}", ver),
+            "wallpaper_dir": wallpaper_data_dir(&state).to_string_lossy(),
+            "active_path": wallpaper_active_path_label(&state, "default"),
             "version": ver,
             "message": "Wallpaper reset to default.",
         })),
@@ -1707,6 +1778,8 @@ pub async fn api_set_permission(
 #[derive(Debug, Deserialize)]
 pub struct AuditExportQuery {
     pub format: Option<String>,
+    pub action: Option<String>,
+    pub q: Option<String>,
 }
 
 pub async fn api_export_audit_logs(
@@ -1719,7 +1792,13 @@ pub async fn api_export_audit_logs(
     }
 
     let fmt = query.format.unwrap_or_else(|| "csv".into()).to_lowercase();
-    let logs = state.db.list_recent_audit_logs(1000).unwrap_or_default();
+    let action = query.action.unwrap_or_else(|| "ALL".into());
+    let q = query.q.unwrap_or_default();
+    let logs = state
+        .db
+        .query_audit_logs(&action, &q, 1000)
+        .map(|(rows, _)| rows)
+        .unwrap_or_default();
 
     if fmt == "json" {
         let data = serde_json::to_vec_pretty(&logs).unwrap_or_default();
@@ -1774,57 +1853,58 @@ pub async fn api_download_nas_backup(
         return (code, body).into_response();
     }
 
-    // SQLite runs in WAL mode, so copying the raw DB file loses uncheckpointed WAL data.
-    // VACUUM INTO produces a consistent standalone snapshot including every table.
-    let snapshot_path =
-        std::env::temp_dir().join(format!("noranas_backup_{}.db", uuid::Uuid::new_v4()));
-    if let Err(err) = state.db.snapshot_to(&snapshot_path) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({
-                "success": false,
-                "message": format!("Failed to create database snapshot: {}", err)
-            })),
-        )
-            .into_response();
-    }
-    let db_bytes = tokio::fs::read(&snapshot_path).await.unwrap_or_default();
-    let _ = tokio::fs::remove_file(&snapshot_path).await;
-    if db_bytes.is_empty() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({
-                "success": false,
-                "message": "Database snapshot is empty."
-            })),
-        )
-            .into_response();
-    }
-
-    let data_dir = state
-        .db_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let make_opts = || SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let mut buf = Cursor::new(Vec::new());
-    {
-        let mut zw = ZipWriter::new(&mut buf);
-        if zw.start_file("settings.db", make_opts()).is_ok() {
-            let _ = zw.write_all(&db_bytes);
+    let db = state.db.clone();
+    let data_dir = wallpaper_data_dir(&state);
+    let zip_res = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let snapshot_path =
+            std::env::temp_dir().join(format!("noranas_backup_{}.db", uuid::Uuid::new_v4()));
+        db.snapshot_to(&snapshot_path)
+            .map_err(|err| format!("Failed to create database snapshot: {}", err))?;
+        let db_bytes = std::fs::read(&snapshot_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&snapshot_path);
+        if db_bytes.is_empty() {
+            return Err("Database snapshot is empty.".to_string());
         }
-        for extra in ["rush_shared_links.json", "rush_upload_links.json"] {
-            if let Ok(bytes) = std::fs::read(data_dir.join(extra)) {
-                if zw.start_file(extra, make_opts()).is_ok() {
-                    let _ = zw.write_all(&bytes);
+
+        let make_opts = || SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut buf);
+            zw.start_file("settings.db", make_opts())
+                .map_err(|e| e.to_string())?;
+            zw.write_all(&db_bytes).map_err(|e| e.to_string())?;
+            for extra in ["rush_shared_links.json", "rush_upload_links.json"] {
+                if let Ok(bytes) = std::fs::read(data_dir.join(extra)) {
+                    if zw.start_file(extra, make_opts()).is_ok() {
+                        let _ = zw.write_all(&bytes);
+                    }
                 }
             }
+            zw.finish().map_err(|e| e.to_string())?;
         }
-        let _ = zw.finish();
-    }
+        Ok(buf.into_inner())
+    })
+    .await;
 
-    let mut resp = Response::new(Body::from(buf.into_inner()));
+    let zip_bytes = match zip_res {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(msg)) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "message": msg})),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"success": false, "message": e.to_string()})),
+            )
+                .into_response();
+        }
+    };
+
+    let mut resp = Response::new(Body::from(zip_bytes));
     resp.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/zip"));
     resp.headers_mut().insert(
@@ -1859,7 +1939,8 @@ pub async fn api_change_own_password(
         );
     };
 
-    let rate_key = format!("uid:{}:{}", user.id, peer.ip());
+    let client_ip = crate::routes::auth_routes::extract_client_ip(&headers, peer);
+    let rate_key = format!("uid:{}:{}", user.id, client_ip);
     if let Err(retry) = state.rate_limiter.check("own_pw", &rate_key) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -2037,12 +2118,14 @@ pub async fn api_nas_storage_usage(
 
     let base_dir = state.effective_storage_dir();
     let disks = Disks::new_with_refreshed_list();
-    let canon = std::fs::canonicalize(&base_dir).unwrap_or_else(|_| base_dir.clone());
+    let canon = crate::routes::portal_routes::normalize_match_path(
+        &std::fs::canonicalize(&base_dir).unwrap_or_else(|_| base_dir.clone()),
+    );
     let (mut disk_total, mut disk_free) = (0u64, 0u64);
     let mut best_len = 0usize;
     for d in disks.list() {
-        let mp = d.mount_point();
-        if canon.starts_with(mp) && mp.as_os_str().len() >= best_len {
+        let mp = crate::routes::portal_routes::normalize_match_path(d.mount_point());
+        if canon.starts_with(&mp) && mp.as_os_str().len() >= best_len {
             best_len = mp.as_os_str().len();
             disk_total = d.total_space();
             disk_free = d.available_space();
@@ -2228,7 +2311,11 @@ pub async fn api_maintenance_cleanup(
         msgs.push(format!("Cleaned {} temp upload item(s)", cleaned));
     }
     if target == "trash_expired" || target == "all" {
-        msgs.push("Checked Recycle Bin retention".to_string());
+        let purged = crate::routes::files_routes::purge_expired_trash(&base_dir, 30);
+        msgs.push(format!(
+            "Purged {} expired Recycle Bin item(s) (>30 days)",
+            purged
+        ));
     }
     (
         StatusCode::OK,
@@ -2301,10 +2388,13 @@ pub async fn api_nas_disk_bind_helper(
     let base_dir = state.effective_storage_dir();
     let (owner, _) = crate::samba::detect_dir_owner_group(&base_dir);
     let run_user = owner.unwrap_or_else(|| "indra".into());
-    (
-        StatusCode::OK,
-        Json(crate::disks::build_bind_mount_snippet(&mount, &base_dir, &folder, &run_user)),
-    )
+    let mut res = crate::disks::build_bind_mount_snippet(&mount, &base_dir, &folder, &run_user);
+    if let Some(obj) = res.as_object_mut() {
+        let can_auto_mount = crate::samba::is_linux_host()
+            && (crate::samba::is_root_user() || crate::samba::has_passwordless_sudo());
+        obj.entry("can_auto_mount").or_insert(json!(can_auto_mount));
+    }
+    (StatusCode::OK, Json(res))
 }
 
 pub async fn api_nas_disk_bind_apply(
@@ -2318,7 +2408,11 @@ pub async fn api_nas_disk_bind_apply(
     let folder = payload.folder_name.unwrap_or_default().trim().to_string();
     let mount = payload.disk_mount.unwrap_or_default().trim().to_string();
     let base_dir = state.effective_storage_dir();
-    let res = crate::disks::apply_linux_bind_mount(&mount, &base_dir, &folder);
+    let res = tokio::task::spawn_blocking(move || {
+        crate::disks::apply_linux_bind_mount(&mount, &base_dir, &folder)
+    })
+    .await
+    .unwrap_or_else(|e| json!({"success": false, "message": e.to_string()}));
     let status = if res["success"].as_bool().unwrap_or(false) {
         StatusCode::OK
     } else {
@@ -2379,6 +2473,8 @@ pub async fn api_nas_disk_migrate_status(
                 "message": job.message,
                 "files_done": 0,
                 "files_total": 0,
+                "bytes_done": job.copied_bytes,
+                "bytes_total": job.total_bytes,
                 "bytes_done_label": format_bytes(job.copied_bytes),
                 "bytes_total_label": format_bytes(job.total_bytes),
                 "commands": "",

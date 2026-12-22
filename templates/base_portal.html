@@ -363,9 +363,25 @@
             }
         };
 
-        function _setMigSteps(stage, status) {
+        function _resolveMigStepIdx(stage, pct) {
             const order = ['scanning', 'copying', 'cleaning', 'mounting'];
-            const idx = stage === 'done' ? 99 : order.indexOf(stage);
+            const s = String(stage || '').toLowerCase();
+            if (s === 'done' || s.includes('complet')) return 99;
+            const exact = order.indexOf(s);
+            if (exact >= 0) return exact;
+            if (s.includes('bind') || s.includes('mount') && !s.includes('unmount') || s.includes('fstab')) return 3;
+            if (s.includes('verify') || s.includes('clean') || s.includes('unmount')) return 2;
+            if (s.includes('copy')) return 1;
+            if (s.includes('init') || s.includes('scan')) return 0;
+            if (pct >= 80) return 3;
+            if (pct >= 55) return 2;
+            if (pct >= 20) return 1;
+            return 0;
+        }
+
+        function _setMigSteps(stage, status, pct = 0) {
+            const order = ['scanning', 'copying', 'cleaning', 'mounting'];
+            const idx = _resolveMigStepIdx(stage, pct);
             order.forEach((st, i) => {
                 const el = document.getElementById('migStep-' + st);
                 if (!el) return;
@@ -421,6 +437,10 @@
         window.runSafeDiskMigration = async function(diskMount, folderName, onDone, opts = {}) {
             const modal = document.getElementById('diskMigrationModal');
             if (!modal) return;
+            if (_migPollTimer) {
+                clearInterval(_migPollTimer);
+                _migPollTimer = null;
+            }
             _migOnComplete = onDone || null;
             const isNew = !!opts.isNew;
             const direction = opts.direction || 'to_disk';
@@ -444,7 +464,7 @@
                 closeBtn.className = 'px-5 py-2 rounded-xl text-xs font-semibold bg-white/10 text-slate-400 cursor-not-allowed';
                 closeBtn.textContent = 'Running...';
             }
-            _setMigSteps('scanning', 'running');
+            _setMigSteps('scanning', 'running', 5);
             modal.classList.remove('hidden');
             modal.classList.add('flex');
 
@@ -454,27 +474,39 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ disk_mount: diskMount, folder_name: folderName, direction }),
                 });
-                const d = await r.json();
-                if (!d.success) {
-                    _setMigSteps('scanning', d.needs_sudo ? 'needs_sudo' : 'error');
-                    _finishMigUI(d.needs_sudo ? 'needs_sudo' : 'error', d.message || 'Could not start migration.', d.commands || '');
+                const rawStart = await r.text();
+                let d = null;
+                try { d = JSON.parse(rawStart); } catch (_) { d = null; }
+                if (!d || !d.success) {
+                    const needsSudo = !!(d && d.needs_sudo);
+                    _setMigSteps('scanning', needsSudo ? 'needs_sudo' : 'error', 0);
+                    _finishMigUI(needsSudo ? 'needs_sudo' : 'error', (d && d.message) || `Could not start migration (HTTP ${r.status}).`, (d && d.commands) || '');
                     return;
                 }
                 const jobId = d.job_id;
                 const poll = async () => {
                     try {
                         const sr = await fetch(`/api/nas/disks/migrate_status/${encodeURIComponent(jobId)}?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
-                        const st = await sr.json();
-                        if (!st.success) return;
+                        const rawSt = await sr.text();
+                        let st = null;
+                        try { st = JSON.parse(rawSt); } catch (_) { st = null; }
+                        if (!sr.ok || !st || !st.success) {
+                            if (sr.status === 404 || sr.status === 401 || sr.status === 403 || (st && st.message)) {
+                                _setMigSteps('scanning', 'error', 0);
+                                _finishMigUI('error', (st && st.message) || `Migration status error (HTTP ${sr.status}).`, '');
+                            }
+                            return;
+                        }
                         const pct = Math.max(0, Math.min(100, Number(st.percent) || 0));
                         document.getElementById('migPctBadge').textContent = pct + '%';
                         if (bar) bar.style.width = pct + '%';
                         document.getElementById('migCounter').textContent = st.files_total > 0 ? `${st.files_done} / ${st.files_total} file(s)` : (st.stage || 'working');
-                        document.getElementById('migBytes').textContent = st.bytes_total > 0 ? `${st.bytes_done_label} / ${st.bytes_total_label}` : '';
+                        const totalBytes = Number(st.bytes_total ?? st.job?.total_bytes ?? 0);
+                        document.getElementById('migBytes').textContent = totalBytes > 0 ? `${st.bytes_done_label} / ${st.bytes_total_label}` : '';
                         document.getElementById('migMessage').textContent = st.message || '';
-                        _setMigSteps(st.stage, st.status);
+                        _setMigSteps(st.stage, st.status, pct);
                         if (st.status === 'done' || st.status === 'error' || st.status === 'needs_sudo') {
-                            _finishMigUI(st.status, st.message, st.commands || '');
+                            _finishMigUI(st.status, st.message || (st.job && st.job.error) || '', st.commands || '');
                         }
                     } catch (e) {}
                 };

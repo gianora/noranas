@@ -90,17 +90,18 @@
                             <td class="px-4 py-3">
                                 <div class="flex items-center">
                                     <div class="w-8 text-lg mr-3 
+                                        {% set item_low = item.name.lower() %}
                                         {% if item.is_dir %} text-yellow-500
-                                        {% elif item.name.endswith(('.png', '.jpg', '.jpeg', '.gif')) %} text-cyan-400
-                                        {% elif item.name.endswith('.pdf') %} text-red-400
-                                        {% elif item.name.endswith(('.mp4', '.mov', '.avi')) %} text-green-400
-                                        {% elif item.name.endswith(('.zip', '.rar', '.7z')) %} text-orange-400
+                                        {% elif item_low.endswith(('.png', '.jpg', '.jpeg', '.gif')) %} text-cyan-400
+                                        {% elif item_low.endswith('.pdf') %} text-red-400
+                                        {% elif item_low.endswith(('.mp4', '.mov', '.avi')) %} text-green-400
+                                        {% elif item_low.endswith(('.zip', '.rar', '.7z')) %} text-orange-400
                                         {% else %} text-blue-400
                                         {% endif %}">
                                         {% if item.is_dir %}<i class="bi bi-folder-fill"></i>
-                                        {% elif item.name.endswith(('.png', '.jpg', '.jpeg', '.gif')) %}<i class="bi bi-file-earmark-image-fill"></i>
-                                        {% elif item.name.endswith('.pdf') %}<i class="bi bi-file-earmark-pdf-fill"></i>
-                                        {% elif item.name.endswith(('.zip', '.rar', '.7z')) %}<i class="bi bi-file-earmark-zip-fill"></i>
+                                        {% elif item_low.endswith(('.png', '.jpg', '.jpeg', '.gif')) %}<i class="bi bi-file-earmark-image-fill"></i>
+                                        {% elif item_low.endswith('.pdf') %}<i class="bi bi-file-earmark-pdf-fill"></i>
+                                        {% elif item_low.endswith(('.zip', '.rar', '.7z')) %}<i class="bi bi-file-earmark-zip-fill"></i>
                                         {% else %}<i class="bi bi-file-earmark-text-fill"></i>
                                         {% endif %}
                                     </div>
@@ -169,10 +170,15 @@
             const overlay = document.getElementById('zipBusyOverlay');
             const elapsedEl = document.getElementById('zipBusyElapsed');
             let timer = null;
+            let hideTimer = null;
             let startTs = 0;
 
             function showZipBusy(label) {
                 if (!overlay) return;
+                if (hideTimer) {
+                    clearTimeout(hideTimer);
+                    hideTimer = null;
+                }
                 const sub = document.getElementById('zipBusySubtitle');
                 if (sub && label) {
                     sub.textContent = 'Compressing "' + label + '" to ZIP. Please wait...';
@@ -192,6 +198,10 @@
             function hideZipBusy() {
                 clearInterval(timer);
                 timer = null;
+                if (hideTimer) {
+                    clearTimeout(hideTimer);
+                    hideTimer = null;
+                }
                 if (overlay) {
                     overlay.classList.add('hidden');
                     overlay.classList.remove('flex');
@@ -203,12 +213,13 @@
                     const label = (this.closest('tr')?.querySelector('a, span')?.textContent || '').trim();
                     showZipBusy(label || 'folder');
                     // The browser keeps this page visible while the ZIP downloads.
-                    setTimeout(hideZipBusy, 1500);
+                    hideTimer = setTimeout(hideZipBusy, 1500);
                 });
             });
 
             window.addEventListener('focus', function() {
-                setTimeout(hideZipBusy, 800);
+                if (hideTimer) clearTimeout(hideTimer);
+                hideTimer = setTimeout(hideZipBusy, 800);
             });
         })();
     </script>
