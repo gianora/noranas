@@ -2724,3 +2724,163 @@ async fn test_m4_m5_rendered_templates_regressions() {
     assert!(settings_html.contains("d.wallpaper_dir"));
     assert!(settings_html.contains("d.active_path"));
 }
+
+#[tokio::test]
+async fn upload_link_single_use_and_multi_upload_modes() {
+    let env = setup_test_env();
+    let cookie = login_as(&env.app, "admin", "TestAdminPass1").await;
+    std::fs::create_dir_all(env.storage_dir.join("DropBox")).unwrap();
+
+    // Backward-compatibility: legacy UploadLinkRecord JSON without one_time/uploads defaults to one_time=true, uploads=0
+    let legacy: crate::routes::links_routes::UploadLinkRecord = serde_json::from_str(
+        r#"{"target_folder":"DropBox","created_at":"2026-01-01 00:00:00","expires_at":0,"password_hash":"","disabled":false,"used":false,"created_by":"admin"}"#,
+    )
+    .unwrap();
+    assert!(legacy.one_time);
+    assert_eq!(legacy.uploads, 0);
+
+    let upload_chunk = |token: String, filename: String, upload_id: String, content: String, is_last: &str| {
+        let boundary = "----UploadModeBound";
+        let body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"filename\"\r\n\r\n{filename}\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"upload_id\"\r\n\r\n{upload_id}\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"chunk_index\"\r\n\r\n0\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"total_chunks\"\r\n\r\n1\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"is_last_file\"\r\n\r\n{is_last}\r\n\
+             --{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: text/plain\r\n\r\n{content}\r\n\
+             --{b}--\r\n",
+            b = boundary
+        );
+        Request::builder()
+            .method(Method::POST)
+            .uri(format!("/upload_request/{}/chunk", token))
+            .header(CONTENT_TYPE, format!("multipart/form-data; boundary={}", boundary))
+            .body(Body::from(body))
+            .unwrap()
+    };
+
+    // 1. Default link is single-use (one_time: true)
+    let (status, _, bytes) = send(
+        &env.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/generate_upload_link")
+            .header(COOKIE, &cookie)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"folder_path": "DropBox", "expiry_date": Value::Null}).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let single_j: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(single_j["one_time"], true);
+    let single_tok = single_j["token"].as_str().unwrap().to_string();
+
+    let (status, _, html_bytes) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/upload_request/{}", single_tok))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let single_html = String::from_utf8(html_bytes).unwrap();
+    assert!(single_html.contains("Single-use link"));
+    assert!(!single_html.contains("id=\"btnUploadMore\""));
+
+    let (status, _, _) = send(
+        &env.app,
+        upload_chunk(single_tok.clone(), "one.txt".into(), "u_single_1".into(), "first".into(), "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Second upload to single-use link must be rejected (410 GONE)
+    let (status, _, _) = send(
+        &env.app,
+        upload_chunk(single_tok.clone(), "two.txt".into(), "u_single_2".into(), "second".into(), "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GONE);
+
+    // 2. Multi-upload link (one_time: false) allows sequential separate uploads
+    let (status, _, bytes) = send(
+        &env.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/generate_upload_link")
+            .header(COOKIE, &cookie)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"folder_path": "DropBox", "expiry_date": Value::Null, "one_time": false})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let multi_j: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(multi_j["one_time"], false);
+    let multi_tok = multi_j["token"].as_str().unwrap().to_string();
+
+    let (status, _, html_bytes) = send(
+        &env.app,
+        Request::builder()
+            .uri(format!("/upload_request/{}", multi_tok))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let multi_html = String::from_utf8(html_bytes).unwrap();
+    assert!(multi_html.contains("Multi-upload link"));
+    assert!(multi_html.contains("id=\"btnUploadMore\""));
+
+    let (status, _, _) = send(
+        &env.app,
+        upload_chunk(multi_tok.clone(), "m1.txt".into(), "u_multi_1".into(), "hello 1".into(), "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Link remains active and accepts a second independent upload
+    let (status, _, _) = send(
+        &env.app,
+        upload_chunk(multi_tok.clone(), "m2.txt".into(), "u_multi_2".into(), "hello 2".into(), "1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(env.storage_dir.join("DropBox/m1.txt")).unwrap(),
+        "hello 1"
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.storage_dir.join("DropBox/m2.txt")).unwrap(),
+        "hello 2"
+    );
+
+    // Verify /api/links reports one_time and uploads count accurately
+    let (status, _, bytes) = send(
+        &env.app,
+        Request::builder()
+            .uri("/api/links")
+            .header(COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let links_j: Value = serde_json::from_slice(&bytes).unwrap();
+    let multi_entry = links_j["upload_links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["token"] == multi_tok)
+        .unwrap();
+    assert_eq!(multi_entry["status"], "active");
+    assert_eq!(multi_entry["one_time"], false);
+    assert_eq!(multi_entry["uploads"], 2);
+}

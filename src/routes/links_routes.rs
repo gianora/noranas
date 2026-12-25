@@ -109,6 +109,10 @@ pub struct ShareLinkRecord {
     pub created_by: String,
 }
 
+fn default_one_time() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadLinkRecord {
     pub target_folder: String,
@@ -118,6 +122,10 @@ pub struct UploadLinkRecord {
     pub password_hash: String,
     pub disabled: bool,
     pub used: bool,
+    #[serde(default = "default_one_time")]
+    pub one_time: bool,
+    #[serde(default)]
+    pub uploads: i64,
     pub created_by: String,
 }
 
@@ -559,6 +567,7 @@ pub struct GenerateUploadPayload {
     pub expiry_hours: Option<i64>,
     pub duration_hours: Option<i64>,
     pub password: Option<String>,
+    pub one_time: Option<bool>,
     pub update_token: Option<String>,
     pub force_new: Option<bool>,
 }
@@ -646,13 +655,16 @@ pub async fn generate_upload_link(
 
     let update_tok = payload.update_token.unwrap_or_default().trim().to_string();
     let force_new = payload.force_new.unwrap_or(false);
-    let rec = UploadLinkRecord {
+    let one_time = payload.one_time.unwrap_or(true);
+    let mut rec = UploadLinkRecord {
         target_folder: folder.clone(),
         created_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         expires_at,
         password_hash: pw_hash,
         disabled: false,
         used: false,
+        one_time,
+        uploads: 0,
         created_by: user.username.clone(),
     };
 
@@ -660,6 +672,7 @@ pub async fn generate_upload_link(
         let tok = if !force_new && !update_tok.is_empty() {
             if let Some(existing) = links.get(&update_tok) {
                 if is_admin_user(&user) || existing.created_by == user.username {
+                    rec.uploads = existing.uploads;
                     update_tok.clone()
                 } else {
                     return (
@@ -702,6 +715,7 @@ pub async fn generate_upload_link(
             "url": url,
             "expiry": expiry_json_val(expires_at),
             "expires_at": if expires_at > 0 { fmt_unix(expires_at) } else { "Unlimited".to_string() },
+            "one_time": one_time,
         })),
     )
 }
@@ -1267,6 +1281,8 @@ pub async fn upload_request_view(
             target_folder => upload_folder_label,
             expiry_date => expiry_label,
             expiry_time => expiry_label,
+            one_time => rec.one_time,
+            uploads => rec.uploads,
             wallpaper_version => wallpaper_version,
             max_file_size_mb => 2048,
         },
@@ -1530,14 +1546,15 @@ pub async fn upload_request_chunk(
         }
     }
 
-    // Atomically verify link is still active (and claim single-use if `is_last_file`) before writing final_path.
+    // Atomically verify link is still active (and claim single-use if `one_time && is_last_file`) before writing final_path.
     let claim_res = with_upload_links_mut(&state, |map| match map.get_mut(&token) {
         Some(entry) if compute_upload_status(entry) == "active" => {
-            if is_last_file {
+            entry.uploads += 1;
+            if entry.one_time && is_last_file {
                 entry.used = true;
                 (true, Ok(true))
             } else {
-                (false, Ok(false))
+                (true, Ok(false))
             }
         }
         Some(_) => (false, Err((StatusCode::GONE, "Upload link expired or disabled."))),
@@ -1554,16 +1571,17 @@ pub async fn upload_request_chunk(
     let move_res = rename_with_cross_device_fallback(&staged_path, &final_path);
     let _ = std::fs::remove_dir_all(&tmp_dir);
     if let Err(e) = move_res {
-        if claimed_used {
-            with_upload_links_mut(&state, |map| {
-                if let Some(entry) = map.get_mut(&token) {
+        with_upload_links_mut(&state, |map| {
+            if let Some(entry) = map.get_mut(&token) {
+                entry.uploads = (entry.uploads - 1).max(0);
+                if claimed_used {
                     entry.used = false;
-                    (true, ())
-                } else {
-                    (false, ())
                 }
-            });
-        }
+                (true, ())
+            } else {
+                (false, ())
+            }
+        });
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"success": false, "message": e.to_string()})),
@@ -1650,6 +1668,8 @@ pub async fn api_list_links(
             "status": st,
             "disabled": rec.disabled,
             "used": rec.used,
+            "one_time": rec.one_time,
+            "uploads": rec.uploads,
             "has_password": !rec.password_hash.is_empty(),
             "created_at": rec.created_at,
             "expiry": expiry_json_val(rec.expires_at),

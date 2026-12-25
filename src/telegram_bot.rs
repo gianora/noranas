@@ -753,6 +753,8 @@ impl BotRuntime {
                     password_hash: String::new(),
                     disabled: false,
                     used: false,
+                    one_time: true,
+                    uploads: 0,
                     created_by: "telegram".to_string(),
                 },
             );
@@ -1683,6 +1685,8 @@ mod tests {
                 password_hash: String::new(),
                 disabled: false,
                 used: false,
+                one_time: true,
+                uploads: 0,
                 created_by: "telegram".to_string(),
             },
         );

@@ -97,6 +97,17 @@
                     <span>Valid until: <span class="font-bold">{{ expiry_date }}</span></span>
                 </div>
                 {% endif %}
+                <div class="mt-2.5 flex justify-center">
+                    {% if one_time %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-semibold">
+                        <i class="bi bi-1-circle"></i>Single-use link
+                    </span>
+                    {% else %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] font-semibold">
+                        <i class="bi bi-arrow-repeat"></i>Multi-upload link
+                    </span>
+                    {% endif %}
+                </div>
             </div>
 
             <!-- Main Upload Section -->
@@ -106,14 +117,17 @@
                     <input type="file" id="fileInput" class="hidden" multiple>
                     <i class="bi bi-cloud-upload text-4xl text-slate-400 mb-2" id="uploadIcon"></i>
                     <p class="text-sm font-semibold text-white mb-1">Drag & drop files here</p>
-                    <p class="text-xs text-slate-400">or click to browse from device</p>
+                    <p class="text-xs text-slate-400">or click to add files (can select from multiple folders)</p>
                 </div>
 
                 <!-- Selected File List -->
                 <div id="filesListContainer" class="hidden space-y-2.5">
                     <div class="flex items-center justify-between px-1">
                         <p class="text-xs font-bold text-slate-400 uppercase tracking-wider">Selected File(s)</p>
-                        <span id="selectedFilesCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-200 font-semibold">0 files</span>
+                        <div class="flex items-center gap-2">
+                            <span id="selectedFilesCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-200 font-semibold">0 files</span>
+                            <button type="button" id="btnClearFiles" class="text-[11px] font-semibold text-rose-400 hover:text-rose-300 transition-colors">Clear all</button>
+                        </div>
                     </div>
                     <div id="filesList" class="space-y-2 max-h-56 overflow-y-auto pr-1 custom-scroll"></div>
                 </div>
@@ -151,10 +165,22 @@
                     <p class="text-[10px] text-slate-500 uppercase tracking-widest font-bold mb-1">Uploaded File</p>
                     <p id="uploadedFileName" class="text-sm font-semibold text-white truncate">filename.ext</p>
                 </div>
+                {% if one_time %}
                 <div class="flex items-start gap-2.5 p-4 bg-amber-500/5 border border-amber-500/10 rounded-2xl text-left">
                     <i class="bi bi-info-circle text-amber-400 mt-0.5 text-base"></i>
                     <p class="text-xs text-slate-400 leading-relaxed font-medium">This upload link has now been invalidated. You cannot upload any more files using this link.</p>
                 </div>
+                {% else %}
+                <div class="flex items-start gap-2.5 p-4 bg-emerald-500/5 border border-emerald-500/15 rounded-2xl text-left">
+                    <i class="bi bi-check-circle text-emerald-400 mt-0.5 text-base"></i>
+                    <p class="text-xs text-slate-300 leading-relaxed font-medium">This link supports multiple uploads until it expires. You can continue uploading additional files one by one.</p>
+                </div>
+                <button type="button" id="btnUploadMore"
+                        class="btn-gradient w-full text-white font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2">
+                    <i class="bi bi-plus-circle text-sm"></i>
+                    <span>Upload More Files</span>
+                </button>
+                {% endif %}
             </div>
 
             <!-- Footer -->
@@ -174,6 +200,8 @@
         const filesListContainer = document.getElementById('filesListContainer');
         const filesList = document.getElementById('filesList');
         const btnStartUpload = document.getElementById('btnStartUpload');
+        const btnClearFiles = document.getElementById('btnClearFiles');
+        const btnUploadMore = document.getElementById('btnUploadMore');
         
         const progressContainer = document.getElementById('progressContainer');
         const currentFileName = document.getElementById('currentFileName');
@@ -181,6 +209,7 @@
         const progressBar = document.getElementById('progressBar');
         const progressDetail = document.getElementById('progressDetail');
 
+        const IS_ONE_TIME = {{ 'true' if one_time else 'false' }};
         let selectedFiles = [];
         let isUploading = false;
         const CHUNK_SIZE = 5 * 1024 * 1024;
@@ -191,7 +220,10 @@
         });
 
         fileInput.addEventListener('change', () => {
-            if (!isUploading) handleFilesSelect(fileInput.files);
+            if (!isUploading && fileInput.files && fileInput.files.length > 0) {
+                handleFilesSelect(fileInput.files);
+                fileInput.value = '';
+            }
         });
 
         // Drag and Drop Events
@@ -209,25 +241,75 @@
             dropzone.classList.remove('dragover');
             if (isUploading) return;
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-                try { fileInput.files = e.dataTransfer.files; } catch (_) {}
                 handleFilesSelect(e.dataTransfer.files);
             }
         });
 
-        function handleFilesSelect(fileList) {
-            const list = fileList || fileInput.files;
-            if (list && list.length > 0) {
-                selectedFiles = Array.from(list);
-                renderFilesList();
+        function updateUploadButtonState() {
+            if (selectedFiles.length > 0) {
                 btnStartUpload.disabled = false;
                 btnStartUpload.className = "btn-gradient w-full text-white font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2";
             } else {
-                selectedFiles = [];
-                renderFilesList();
                 btnStartUpload.disabled = true;
                 btnStartUpload.className = "w-full bg-slate-800 text-slate-500 cursor-not-allowed font-bold py-3.5 px-5 rounded-xl flex items-center justify-center gap-2";
             }
         }
+
+        function handleFilesSelect(fileList) {
+            const incoming = Array.from(fileList || []);
+            if (incoming.length === 0) return;
+
+            const existingKeys = new Set(
+                selectedFiles.map(f => `${f.name}::${f.size}::${f.lastModified}`)
+            );
+            for (const f of incoming) {
+                const key = `${f.name}::${f.size}::${f.lastModified}`;
+                if (!existingKeys.has(key)) {
+                    existingKeys.add(key);
+                    selectedFiles.push(f);
+                }
+            }
+            renderFilesList();
+            updateUploadButtonState();
+        }
+
+        if (btnClearFiles) {
+            btnClearFiles.addEventListener('click', () => {
+                if (isUploading) return;
+                selectedFiles = [];
+                fileInput.value = '';
+                renderFilesList();
+                updateUploadButtonState();
+            });
+        }
+
+        if (btnUploadMore) {
+            btnUploadMore.addEventListener('click', () => {
+                if (isUploading) return;
+                selectedFiles = [];
+                fileInput.value = '';
+                progressContainer.classList.add('hidden');
+                progressBar.style.width = '0%';
+                progressPercent.innerText = '0%';
+                progressDetail.innerText = '0 / 0 MB';
+                renderFilesList();
+                updateUploadButtonState();
+                document.getElementById('successCard').classList.add('hidden');
+                document.getElementById('uploadSection').classList.remove('hidden');
+            });
+        }
+
+        filesList.addEventListener('click', (e) => {
+            if (isUploading) return;
+            const removeBtn = e.target.closest('button[data-remove-idx]');
+            if (!removeBtn) return;
+            const idx = parseInt(removeBtn.dataset.removeIdx, 10);
+            if (!Number.isNaN(idx) && idx >= 0 && idx < selectedFiles.length) {
+                selectedFiles.splice(idx, 1);
+                renderFilesList();
+                updateUploadButtonState();
+            }
+        });
 
         function escapeHtmlText(str) {
             return String(str)
@@ -270,6 +352,9 @@
                     <div class="flex items-center gap-2 shrink-0">
                         <span class="text-slate-400 font-semibold">${sizeLabel}</span>
                         <span id="guest-file-status-${idx}" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium">Ready</span>
+                        <button type="button" data-remove-idx="${idx}" title="Remove file" class="guest-remove-btn text-slate-500 hover:text-rose-400 transition-colors p-0.5">
+                            <i class="bi bi-x-lg text-[11px]"></i>
+                        </button>
                     </div>
                 `;
                 filesList.appendChild(fileRow);
@@ -282,6 +367,8 @@
             isUploading = true;
             fileInput.disabled = true;
             dropzone.classList.add('opacity-60', 'pointer-events-none');
+            if (btnClearFiles) btnClearFiles.classList.add('hidden');
+            filesList.querySelectorAll('.guest-remove-btn').forEach(btn => btn.classList.add('hidden'));
             btnStartUpload.disabled = true;
             btnStartUpload.classList.add('opacity-50', 'cursor-not-allowed');
             progressContainer.classList.remove('hidden');
@@ -290,7 +377,7 @@
             try {
                 for (let i = 0; i < selectedFiles.length; i++) {
                     activeIdx = i;
-                    const isLastFile = (i === selectedFiles.length - 1);
+                    const isLastFile = IS_ONE_TIME && (i === selectedFiles.length - 1);
                     const statusBadge = document.getElementById(`guest-file-status-${i}`);
                     if (statusBadge) {
                         statusBadge.className = "text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-medium flex items-center gap-1";
@@ -323,6 +410,8 @@
                 isUploading = false;
                 fileInput.disabled = false;
                 dropzone.classList.remove('opacity-60', 'pointer-events-none');
+                if (btnClearFiles) btnClearFiles.classList.remove('hidden');
+                filesList.querySelectorAll('.guest-remove-btn').forEach(btn => btn.classList.remove('hidden'));
             }
         });
 

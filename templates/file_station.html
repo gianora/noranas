@@ -3344,6 +3344,7 @@
                 modal.dataset.currentToken = '';
                 const expiryInput = modal.querySelector('#uploadLinkExpiryDate');
                 const pwInput = modal.querySelector('#uploadLinkPasswordInput');
+                const oneTimeInput = modal.querySelector('#uploadLinkOneTimeInput');
                 const targetDisp = modal.querySelector('#shareUploadTargetDisplay');
                 const resultBox = modal.querySelector('#shareUploadLinkResultBox');
                 const feedbackBanner = modal.querySelector('#shareUploadLinkFeedbackBanner');
@@ -3356,6 +3357,7 @@
                     pwInput.value = '';
                     pwInput.type = 'password';
                 }
+                if (oneTimeInput) oneTimeInput.checked = true;
                 if (shareLinkInput) shareLinkInput.value = '';
                 if (qrImg) { qrImg.innerHTML = ''; qrImg.style.display = 'none'; }
                 if (resultBox) resultBox.classList.add('hidden');
@@ -3386,6 +3388,10 @@
                     pwInput.addEventListener('input', markUploadDirty);
                     pwInput.dataset.hasListener = 'true';
                 }
+                if (oneTimeInput && !oneTimeInput.dataset.hasListener) {
+                    oneTimeInput.addEventListener('change', markUploadDirty);
+                    oneTimeInput.dataset.hasListener = 'true';
+                }
             }
         }
 
@@ -3396,6 +3402,8 @@
             const folderPath = modal.dataset.folderPath || "";
             const expiryDate = modal.querySelector('#uploadLinkExpiryDate').value;
             const passwordVal = modal.querySelector('#uploadLinkPasswordInput') ? modal.querySelector('#uploadLinkPasswordInput').value : '';
+            const oneTimeInput = modal.querySelector('#uploadLinkOneTimeInput');
+            const oneTimeVal = oneTimeInput ? !!oneTimeInput.checked : true;
             const shareLinkInput = modal.querySelector('#shareUploadLinkInput');
             const qrImg = modal.querySelector('#shareUploadQRCode');
             const resultBox = modal.querySelector('#shareUploadLinkResultBox');
@@ -3419,6 +3427,7 @@
                     folder_path: folderPath,
                     expiry_date: expiryDate || null,
                     password: passwordVal,
+                    one_time: oneTimeVal,
                     update_token: forceNew ? '' : existingToken,
                     force_new: !!forceNew
                 })
@@ -3449,6 +3458,7 @@
                     const badges = [];
                     if (res.expiry) badges.push(`Exp: ${res.expiry.slice(0, 16)}`);
                     else badges.push('Unlimited');
+                    badges.push(res.one_time === false ? 'Multi-upload' : 'Single-use');
                     if (passwordVal.trim()) badges.push('Password ON');
                     const metaText = badges.join(' | ');
 
